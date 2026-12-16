@@ -42,29 +42,62 @@ def _get_mass_client(hass: Any, ma_config_entry_id: str) -> Any | None:
 
 
 def _extract_image(item: Any) -> str | None:
-    """Extract an image URL from a Music Assistant model or dict."""
+    """Extract an image URL from a Music Assistant model or raw dict."""
     if isinstance(item, dict):
-        return item.get("image")
-    image = getattr(item, "image", None)
-    if image is None:
+        image = item.get("image")
+        if isinstance(image, str) and image:
+            return image
+        if isinstance(image, dict) and image.get("path"):
+            return str(image["path"])
+        metadata = item.get("metadata")
+        if isinstance(metadata, dict):
+            images = metadata.get("images") or []
+            for img in images:
+                if isinstance(img, dict) and img.get("type") == "thumb" and img.get("path"):
+                    return str(img["path"])
+            for img in images:
+                if isinstance(img, dict) and img.get("path"):
+                    return str(img["path"])
         return None
-    if isinstance(image, str):
+
+    image = getattr(item, "image", None)
+    if isinstance(image, str) and image:
         return image
-    return getattr(image, "path", None)
+    if image is not None and getattr(image, "path", None):
+        return str(image.path)
+
+    metadata = getattr(item, "metadata", None)
+    images = getattr(metadata, "images", None) or []
+    for img in images:
+        if getattr(img, "type", None) == "thumb" and getattr(img, "path", None):
+            return str(img.path)
+    for img in images:
+        if getattr(img, "path", None):
+            return str(img.path)
+    return None
 
 
 def _serialize_album_object(album: Any) -> dict[str, Any]:
     """Convert a Music Assistant Album model or dict into a normalized raw dict."""
     if isinstance(album, dict):
+        uri = str(album.get("uri") or "")
+        if not uri and album.get("provider") and album.get("item_id"):
+            uri = f"{album['provider']}://album/{album['item_id']}"
         return {
             "name": album.get("name", ""),
-            "uri": album.get("uri", ""),
-            "image": album.get("image"),
+            "uri": uri,
+            "image": _extract_image(album),
             "year": album.get("year"),
         }
+    uri = str(getattr(album, "uri", "") or "")
+    if not uri:
+        provider = getattr(album, "provider", None)
+        item_id = getattr(album, "item_id", None)
+        if provider and item_id:
+            uri = f"{provider}://album/{item_id}"
     return {
         "name": getattr(album, "name", ""),
-        "uri": getattr(album, "uri", ""),
+        "uri": uri,
         "image": _extract_image(album),
         "year": getattr(album, "year", None),
     }
@@ -152,21 +185,44 @@ async def async_fetch_artist_albums(
     """Fetch all albums for an artist (direct MA client without 100-item cap, with HA service fallback)."""
     mass = _get_mass_client(hass, ma_config_entry_id)
     if mass is not None:
-        try:
-            albums = await mass.music.artists.artist_albums(
-                item_id=artist_item_id,
-                provider_instance_id_or_domain=artist_provider,
-                in_library_only=False,
-            )
-            if albums:
-                return [_serialize_album_object(album) for album in albums]
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.warning(
-                "Direct Music Assistant artist_albums(%s, %s) failed (%s); falling back to music_assistant.search",
-                artist_item_id,
-                artist_provider,
-                err,
-            )
+        music = getattr(mass, "music", None)
+        get_artist_albums = getattr(music, "get_artist_albums", None)
+        if callable(get_artist_albums):
+            try:
+                albums = await get_artist_albums(
+                    item_id=artist_item_id,
+                    provider_instance_id_or_domain=artist_provider,
+                    in_library_only=False,
+                )
+                if albums:
+                    return [_serialize_album_object(album) for album in albums]
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning(
+                    "Direct Music Assistant music.get_artist_albums(%s, %s) failed (%s); trying send_command",
+                    artist_item_id,
+                    artist_provider,
+                    err,
+                )
+
+        send_command = getattr(mass, "send_command", None)
+        if callable(send_command):
+            try:
+                albums = await send_command(
+                    "music/artists/artist_albums",
+                    item_id=artist_item_id,
+                    provider_instance_id_or_domain=artist_provider,
+                    in_library_only=False,
+                )
+                if albums:
+                    return [_serialize_album_object(album) for album in albums]
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning(
+                    "Direct Music Assistant send_command(music/artists/artist_albums, %s, %s) failed (%s); "
+                    "falling back to music_assistant.search",
+                    artist_item_id,
+                    artist_provider,
+                    err,
+                )
 
     response = await hass.services.async_call(
         "music_assistant",

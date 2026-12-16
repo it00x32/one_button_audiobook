@@ -8,5 +8,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/it00x32/one_button_audiobook/issues",
   "requirements": [],
-  "version": "0.3.0"
+  "version": "0.3.1"
 }
