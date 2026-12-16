@@ -12,6 +12,7 @@ Eine Home-Assistant-Custom-Integration im Stil des *Hörspielhelfers* auf Basis 
 - **Stoppt automatisch nach dem Album:** Setzt die Music-Assistant-Warteschlange immer mit `enqueue: replace` und `radio_mode: false` (fest eingebaut, nicht abschaltbar).
 - **Kein Endlos-Loop:** Nach der letzten Folge stoppt die Serie sauber, bis neue Folgen synchronisiert werden oder die nächste Folge manuell geändert wird.
 - **Aktuelle Folge wiederholen (`Replay current episode`):** Perfekt, wenn man am Vorabend eingeschlafen ist — spielt die letzte Folge nochmal ab, ohne weiterzuzählen.
+- **Wiedergabe stoppen (`Stop playback`):** Stoppt die Wiedergabe auf dem konfigurierten Lautsprecher, ohne die Folgen-Position zu verändern.
 - **Editierbare nächste Folge (`Next episode`):** Direkt z. B. auf Folge `21` stellen, wenn man Folgen 1–20 bereits kennt.
 - **Optionale Start-Lautstärke:** Setzt den Ziel-Lautsprecher vor dem Start automatisch auf eine gewünschte Lautstärke (z. B. 25 %).
 - **Natürliche Folgen-Sortierung & Sync (`Sync albums`):** Sortiert `Folge 1`, `Folge 2`, …, `Folge 10`, `Folge 131.1`, `Folge 131.2` korrekt numerisch, dedupliziert Bibliothek & Streaming-Provider und behält beim erneuten Sync die aktuelle Position bei.

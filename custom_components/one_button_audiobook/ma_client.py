@@ -235,3 +235,17 @@ async def async_play_album(
         target={"entity_id": speaker_entity_id},
         blocking=True,
     )
+
+
+async def async_stop_playback(
+    hass: Any,
+    speaker_entity_id: str,
+) -> None:
+    """Stop playback on the target speaker."""
+    await hass.services.async_call(
+        "media_player",
+        "media_stop",
+        {},
+        target={"entity_id": speaker_entity_id},
+        blocking=True,
+    )

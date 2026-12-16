@@ -55,12 +55,16 @@ def _make_manager(
 ) -> tuple[Any, list[tuple[str, bool, int | None]], list[Any]]:
     saved: list[Any] = []
     played: list[tuple[str, bool, int | None]] = []
+    stopped: list[bool] = []
 
     async def _fetch() -> list[dict[str, Any]]:
         return list(albums_provider)
 
     async def _play(uri: str, use_vol: bool, vol: int | None) -> None:
         played.append((uri, use_vol, vol))
+
+    async def _stop() -> None:
+        stopped.append(True)
 
     async def _load() -> Any:
         return storage_mod.AudiobookState()
@@ -77,10 +81,11 @@ def _make_manager(
         initial_start_episode=initial_start_episode,
         fetch_albums=_fetch,
         play_album=_play,
+        stop_playback=_stop,
         load_state=_load,
         save_state=_save,
     )
-    return mgr, played, saved
+    return mgr, played, saved, stopped
 
 
 def test_play_next_replay_and_stop_at_end() -> None:
@@ -89,7 +94,7 @@ def test_play_next_replay_and_stop_at_end() -> None:
         {"name": "Folge 2: Zwei", "uri": "apple_music://album/2"},
         {"name": "Folge 3: Drei", "uri": "apple_music://album/3"},
     ]
-    mgr, played, _ = _make_manager(
+    mgr, played, _, stopped = _make_manager(
         albums, initial_start_episode=2, use_start_volume=True, start_volume=30
     )
 
@@ -118,6 +123,12 @@ def test_play_next_replay_and_stop_at_end() -> None:
         assert mgr.state.next_episode == 3
         assert len(played) == 2
 
+        # Stop calls stop callback without changing current_episode or next_episode
+        await mgr.async_stop()
+        assert len(stopped) == 1
+        assert mgr.state.current_episode == 2
+        assert mgr.state.next_episode == 3
+
         # Next press plays episode 3 (last) and marks end_reached=True
         ep3 = await mgr.async_play_next()
         assert ep3 is not None and ep3.index == 3
@@ -143,7 +154,7 @@ def test_sync_preserves_position_and_unlocks_new_episodes() -> None:
         {"name": "Folge 1: Eins", "uri": "apple_music://album/1"},
         {"name": "Folge 2: Zwei", "uri": "apple_music://album/2"},
     ]
-    mgr, played, _ = _make_manager(albums)
+    mgr, played, _, _ = _make_manager(albums)
 
     async def _run() -> None:
         await mgr.async_initialize()
@@ -211,6 +222,16 @@ def test_play_album_enforces_replace_no_radio_and_optional_volume() -> None:
                 "enqueue": "replace",
                 "radio_mode": False,
             },
+            {"entity_id": "media_player.bedroom"},
+        )
+
+        await ma_client_mod.async_stop_playback(
+            _FakeHass(), "media_player.bedroom"
+        )
+        assert calls[2] == (
+            "media_player",
+            "media_stop",
+            {},
             {"entity_id": "media_player.bedroom"},
         )
 

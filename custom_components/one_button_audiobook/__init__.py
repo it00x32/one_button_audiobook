@@ -22,7 +22,7 @@ from .const import (
     DEFAULT_USE_START_VOLUME,
     PLATFORMS,
 )
-from .ma_client import async_fetch_artist_albums, async_play_album
+from .ma_client import async_fetch_artist_albums, async_play_album, async_stop_playback
 from .manager import AudiobookManager
 from .storage import AudiobookStore
 
@@ -80,6 +80,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AudiobookConfigEntry) ->
             start_volume=vol,
         )
 
+    async def _stop_playback() -> None:
+        await async_stop_playback(hass, manager.speaker_entity_id)
+
     manager = AudiobookManager(
         entry_id=entry.entry_id,
         artist_name=artist_name,
@@ -89,6 +92,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AudiobookConfigEntry) ->
         initial_start_episode=initial_start_episode,
         fetch_albums=_fetch_albums,
         play_album=_play_album,
+        stop_playback=_stop_playback,
         load_state=store.async_load,
         save_state=store.async_save,
     )

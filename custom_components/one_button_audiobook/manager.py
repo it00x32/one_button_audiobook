@@ -14,6 +14,7 @@ _LOGGER = logging.getLogger(__name__)
 
 FetchAlbumsFn = Callable[[], Awaitable[list[dict[str, Any]]]]
 PlayAlbumFn = Callable[[str, bool, int | None], Awaitable[None]]
+StopPlaybackFn = Callable[[], Awaitable[None]]
 SaveStateFn = Callable[[AudiobookState], Awaitable[None]]
 LoadStateFn = Callable[[], Awaitable[AudiobookState]]
 
@@ -32,6 +33,7 @@ class AudiobookManager:
         initial_start_episode: int,
         fetch_albums: FetchAlbumsFn,
         play_album: PlayAlbumFn,
+        stop_playback: StopPlaybackFn,
         load_state: LoadStateFn,
         save_state: SaveStateFn,
     ) -> None:
@@ -43,6 +45,7 @@ class AudiobookManager:
         self._initial_start_episode = max(1, int(initial_start_episode))
         self._fetch_albums = fetch_albums
         self._play_album = play_album
+        self._stop_playback = stop_playback
         self._load_state = load_state
         self._save_state = save_state
 
@@ -255,3 +258,7 @@ class AudiobookManager:
 
         await self._play_album(album.uri, self.use_start_volume, self.start_volume)
         return album
+
+    async def async_stop(self) -> None:
+        """Stop playback on the configured speaker without changing episode progress."""
+        await self._stop_playback()

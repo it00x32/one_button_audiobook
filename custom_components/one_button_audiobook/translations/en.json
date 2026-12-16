@@ -53,6 +53,9 @@
       "replay_current": {
         "name": "Replay current episode"
       },
+      "stop": {
+        "name": "Stop playback"
+      },
       "sync_albums": {
         "name": "Sync albums"
       }

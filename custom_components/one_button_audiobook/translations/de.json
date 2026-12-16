@@ -53,6 +53,9 @@
       "replay_current": {
         "name": "Aktuelle Folge nochmal"
       },
+      "stop": {
+        "name": "Wiedergabe stoppen"
+      },
       "sync_albums": {
         "name": "Alben synchronisieren"
       }

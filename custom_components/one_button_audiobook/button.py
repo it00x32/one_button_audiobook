@@ -23,6 +23,7 @@ async def async_setup_entry(
         [
             PlayNextAudiobookButton(manager),
             ReplayCurrentAudiobookButton(manager),
+            StopAudiobookButton(manager),
             SyncAudiobookAlbumsButton(manager),
         ]
     )
@@ -70,6 +71,20 @@ class ReplayCurrentAudiobookButton(_BaseAudiobookButton):
     async def async_press(self) -> None:
         """Replay the currently selected album without advancing."""
         await self._manager.async_replay_current()
+
+
+class StopAudiobookButton(_BaseAudiobookButton):
+    """Stop button: stop playback on the configured speaker."""
+
+    _attr_translation_key = "stop"
+    _attr_icon = "mdi:stop-circle-outline"
+
+    def __init__(self, manager: AudiobookManager) -> None:
+        super().__init__(manager, "stop")
+
+    async def async_press(self) -> None:
+        """Stop playback on the target speaker."""
+        await self._manager.async_stop()
 
 
 class SyncAudiobookAlbumsButton(_BaseAudiobookButton):
