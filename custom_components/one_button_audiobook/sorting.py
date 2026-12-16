@@ -6,16 +6,43 @@ from dataclasses import asdict, dataclass
 import re
 from typing import Any
 
-# Matches explicit episode markers like "Folge 131.2", "Episode 4", "Nr. 05", "#12", "Teil 2"
-_EPISODE_KEYWORD_RE = re.compile(
+# Main-series episode keywords (intentionally excludes Teil/Part/Vol./Volume so
+# multi-part specials and boxsets don't interleave with regular numbered episodes).
+_MAIN_EPISODE_START_RE = re.compile(
+    r"^\s*(?:folge|episode|kapitel|nr\.?|no\.?|band)\s*[:#-]?\s*(\d+(?:[.,]\d+)?)",
+    re.IGNORECASE,
+)
+_MAIN_EPISODE_ANY_RE = re.compile(
+    r"\b(?:folge|episode|kapitel|nr\.?|no\.?|band)\s*[:#-]?\s*(\d+(?:[.,]\d+)?)",
+    re.IGNORECASE,
+)
+# Leading numbers like "001 - Title", "12: Title", "131.2 Title"
+_LEADING_NUMBER_RE = re.compile(r"^\s*#?(\d+(?:[.,]\d+)?)(?:\s*[:.\-/–—]|\s+)")
+
+# Sub-series / part / volume markers for grouping specials & collections
+_SUB_NUMBER_RE = re.compile(
     r"\b(?:folge|episode|kapitel|nr\.?|no\.?|band|teil|part|vol\.?|volume)\s*[:#-]?\s*(\d+(?:[.,]\d+)?)",
     re.IGNORECASE,
 )
-# Matches leading numbers like "001 - Title", "12: Title", "131.2 Title"
-_LEADING_NUMBER_RE = re.compile(r"^\s*#?(\d+(?:[.,]\d+)?)(?:\s*[:.\-/–—]|\s+)")
+
+# Compilations, boxsets, and collections (placed after main episodes & specials)
+_COLLECTION_RE = re.compile(
+    r"\b(?:sammlung|sammelband|sammelbox|box\s*-?\s*set|gesamtausgabe|komplettbox|"
+    r"dreierbox|hörspielbox|best\s+of|collection|anthologie|anthology|paket|bundle)\b",
+    re.IGNORECASE,
+)
+_VOLUME_ONLY_RE = re.compile(r"\b(?:vol\.?|volume)\s*[:#-]?\s*(\d+(?:[.,]\d+)?)", re.IGNORECASE)
+
+# Specials & bonus editions (placed after regular main episodes, grouped by sub-series)
+_SPECIAL_RE = re.compile(
+    r"\b(?:sonderedition|sonderfolge|special|spezial|x-?mas|weihnachts|advents|"
+    r"bonus|extra|jubiläums|jubilaums|live)\b",
+    re.IGNORECASE,
+)
+
 # Matches any numeric tokens for natural string comparison
 _NATURAL_TOKEN_RE = re.compile(r"(\d+)")
-# Used for normalizing album names during deduplication
+# Used for normalizing album names during deduplication and grouping
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9äöüß]+", re.IGNORECASE)
 
 
@@ -57,10 +84,19 @@ def _parse_dotted_number(raw: str) -> tuple[int, ...]:
 
 
 def extract_episode_number(name: str) -> tuple[int, ...] | None:
-    """Extract an episode number tuple from an album title if present."""
-    match = _EPISODE_KEYWORD_RE.search(name)
-    if match:
-        parsed = _parse_dotted_number(match.group(1))
+    """Extract a main-series episode number tuple from an album title if present.
+
+    Specials, multi-part editions (Teil/Part), and collections/volumes return None
+    so they are sorted in their own dedicated tiers instead of interleaving with
+    regular numbered episodes.
+    """
+    if _COLLECTION_RE.search(name):
+        return None
+
+    # Titles explicitly starting with "Folge N" / "Episode N" / "001 - ..." are always main episodes
+    start_match = _MAIN_EPISODE_START_RE.match(name)
+    if start_match:
+        parsed = _parse_dotted_number(start_match.group(1))
         if parsed:
             return parsed
 
@@ -70,7 +106,36 @@ def extract_episode_number(name: str) -> tuple[int, ...] | None:
         if parsed:
             return parsed
 
+    # If the title is a special (e.g. "X-Mas Special Folge 2"), keep it in the Specials tier
+    if _SPECIAL_RE.search(name):
+        return None
+
+    # Otherwise allow mid-title main-episode markers (e.g. "Die drei ??? - Folge 42: ...")
+    any_match = _MAIN_EPISODE_ANY_RE.search(name)
+    if any_match:
+        parsed = _parse_dotted_number(any_match.group(1))
+        if parsed:
+            return parsed
+
     return None
+
+
+def _extract_subseries_key(name: str) -> tuple[str, tuple[int, ...]]:
+    """Split a special/collection title into (normalized prefix, numeric part/volume)."""
+    match = _SUB_NUMBER_RE.search(name)
+    if match:
+        prefix = normalize_album_name(name[: match.start()])
+        num = _parse_dotted_number(match.group(1))
+        return (prefix, num)
+
+    # Also handle specials like "X-Mas Special 07: ..." or "X-Mas Special 10: ..."
+    num_match = re.search(r"\b(\d+(?:[.,]\d+)?)\b", name)
+    if num_match:
+        prefix = normalize_album_name(name[: num_match.start()])
+        num = _parse_dotted_number(num_match.group(1))
+        return (prefix, num)
+
+    return (normalize_album_name(name), ())
 
 
 def natural_sort_tokens(text: str) -> tuple[tuple[int, int | str], ...]:
@@ -87,18 +152,36 @@ def natural_sort_tokens(text: str) -> tuple[tuple[int, int | str], ...]:
 
 
 def album_sort_key(album: dict[str, Any]) -> tuple[Any, ...]:
-    """Sort key placing numbered episodes in natural order, then by year/name."""
+    """Tiered sort key:
+
+    Tier 0: Regular numbered main episodes (Folge 1, 2, ..., 131.1, 131.2, ...)
+    Tier 1: Specials, Sondereditionen, and multi-part stories (grouped by sub-series, then Teil/Folge)
+    Tier 2: Standalone unnumbered albums (sorted by year, then natural title)
+    Tier 3: Collections, boxsets, and Volume compilations (grouped by collection, then volume)
+    """
     name = str(album.get("name") or "").strip()
-    episode_num = extract_episode_number(name)
     year = album.get("year")
     year_key = int(year) if isinstance(year, int) else 9999
 
+    # Tier 3: Collections / boxsets / Volume compilations go at the very end
+    if _COLLECTION_RE.search(name) or (
+        _VOLUME_ONLY_RE.search(name) and not _MAIN_EPISODE_ANY_RE.search(name)
+    ):
+        prefix, num = _extract_subseries_key(name)
+        return (3, prefix, num, natural_sort_tokens(name), year_key)
+
+    # Tier 0: Regular numbered main episodes come first in strict numerical order
+    episode_num = extract_episode_number(name)
     if episode_num is not None:
-        # Group 0: albums with explicit episode numbers
         return (0, episode_num, natural_sort_tokens(name), year_key)
 
-    # Group 1: albums without explicit episode numbers (sort by year, then natural name)
-    return (1, (), year_key, natural_sort_tokens(name))
+    # Tier 1: Specials, Sondereditionen, and multi-part stories (Teil/Part)
+    if _SPECIAL_RE.search(name) or _SUB_NUMBER_RE.search(name):
+        prefix, num = _extract_subseries_key(name)
+        return (1, prefix, num, natural_sort_tokens(name), year_key)
+
+    # Tier 2: Other standalone albums without episode numbers
+    return (2, year_key, natural_sort_tokens(name))
 
 
 def _uri_priority(uri: str) -> int:
