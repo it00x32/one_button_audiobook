@@ -1,4 +1,4 @@
-"""Unit tests for AudiobookManager state machine and playback rules."""
+"""Unit tests for AudiobookManager state machine, artist switching, and playback rules."""
 
 from __future__ import annotations
 
@@ -47,18 +47,22 @@ storage_mod, manager_mod, ma_client_mod = _load_pkg()
 
 
 def _make_manager(
-    albums_provider: list[dict[str, Any]],
+    albums_by_artist: dict[str, list[dict[str, Any]]],
     *,
+    artist_name: str = "Sherlock Holmes Chronicles",
+    artist_uri: str = "library://artist/52",
+    artist_item_id: str = "52",
+    artist_provider: str = "library",
     initial_start_episode: int = 1,
     use_start_volume: bool = False,
     start_volume: int | None = 25,
-) -> tuple[Any, list[tuple[str, bool, int | None]], list[Any]]:
+) -> tuple[Any, list[tuple[str, bool, int | None]], list[Any], list[bool]]:
     saved: list[Any] = []
     played: list[tuple[str, bool, int | None]] = []
     stopped: list[bool] = []
 
-    async def _fetch() -> list[dict[str, Any]]:
-        return list(albums_provider)
+    async def _fetch(name: str, item_id: str, provider: str) -> list[dict[str, Any]]:
+        return list(albums_by_artist.get(name, []))
 
     async def _play(uri: str, use_vol: bool, vol: int | None) -> None:
         played.append((uri, use_vol, vol))
@@ -74,7 +78,11 @@ def _make_manager(
 
     mgr = manager_mod.AudiobookManager(
         entry_id="test_entry",
-        artist_name="Sherlock Holmes Chronicles",
+        device_name="One Button Audiobook",
+        artist_name=artist_name,
+        artist_uri=artist_uri,
+        artist_item_id=artist_item_id,
+        artist_provider=artist_provider,
         speaker_entity_id="media_player.bedroom",
         use_start_volume=use_start_volume,
         start_volume=start_volume,
@@ -88,18 +96,21 @@ def _make_manager(
     return mgr, played, saved, stopped
 
 
-def test_play_next_replay_and_stop_at_end() -> None:
-    albums = [
-        {"name": "Folge 1: Eins", "uri": "apple_music://album/1"},
-        {"name": "Folge 2: Zwei", "uri": "apple_music://album/2"},
-        {"name": "Folge 3: Drei", "uri": "apple_music://album/3"},
-    ]
+def test_play_next_replay_stop_and_stop_at_end() -> None:
+    catalog = {
+        "Sherlock Holmes Chronicles": [
+            {"name": "Folge 1: Eins", "uri": "apple_music://album/1"},
+            {"name": "Folge 2: Zwei", "uri": "apple_music://album/2"},
+            {"name": "Folge 3: Drei", "uri": "apple_music://album/3"},
+        ]
+    }
     mgr, played, _, stopped = _make_manager(
-        albums, initial_start_episode=2, use_start_volume=True, start_volume=30
+        catalog, initial_start_episode=2, use_start_volume=True, start_volume=30
     )
 
     async def _run() -> None:
         await mgr.async_initialize()
+        assert mgr.device_name == "One Button Audiobook"
         assert mgr.total_episodes == 3
         assert mgr.state.next_episode == 2
         assert mgr.state.current_episode is None
@@ -154,7 +165,7 @@ def test_sync_preserves_position_and_unlocks_new_episodes() -> None:
         {"name": "Folge 1: Eins", "uri": "apple_music://album/1"},
         {"name": "Folge 2: Zwei", "uri": "apple_music://album/2"},
     ]
-    mgr, played, _, _ = _make_manager(albums)
+    mgr, played, _, _ = _make_manager({"Sherlock Holmes Chronicles": albums})
 
     async def _run() -> None:
         await mgr.async_initialize()
@@ -176,6 +187,66 @@ def test_sync_preserves_position_and_unlocks_new_episodes() -> None:
         ep = await mgr.async_play_next()
         assert ep is not None and ep.uri == "apple_music://album/3"
         assert played[-1][0] == "apple_music://album/3"
+
+    asyncio.run(_run())
+
+
+def test_switch_artist_reloads_and_resets_to_episode_one() -> None:
+    catalog = {
+        "Sherlock Holmes Chronicles": [
+            {"name": "Folge 1: Eins", "uri": "apple_music://album/1"},
+            {"name": "Folge 2: Zwei", "uri": "apple_music://album/2"},
+        ],
+        "Küsten-Krimi": [
+            {"name": "Folge 1: Nebel", "uri": "apple_music://album/101"},
+            {"name": "Folge 2: Flut", "uri": "apple_music://album/102"},
+            {"name": "Folge 3: Sturm", "uri": "apple_music://album/103"},
+        ],
+    }
+    # Start without an artist configured yet
+    mgr, played, _, _ = _make_manager(
+        catalog,
+        artist_name="",
+        artist_uri="",
+        artist_item_id="",
+        artist_provider="",
+    )
+
+    async def _run() -> None:
+        await mgr.async_initialize()
+        assert mgr.has_artist is False
+        assert mgr.total_episodes == 0
+        assert await mgr.async_play_next() is None
+
+        # Configure first artist
+        count = await mgr.async_switch_artist(
+            artist_name="Sherlock Holmes Chronicles",
+            artist_uri="library://artist/52",
+            artist_item_id="52",
+            artist_provider="library",
+            start_episode=1,
+        )
+        assert count == 2
+        await mgr.async_play_next()
+        assert mgr.state.current_episode == 1
+        assert mgr.state.next_episode == 2
+
+        # Switch to second artist -> reloads cleanly and starts at episode 1
+        count2 = await mgr.async_switch_artist(
+            artist_name="Küsten-Krimi",
+            artist_uri="library://artist/25",
+            artist_item_id="25",
+            artist_provider="library",
+        )
+        assert count2 == 3
+        assert mgr.artist_name == "Küsten-Krimi"
+        assert mgr.state.current_episode is None
+        assert mgr.state.next_episode == 1
+        assert mgr.state.end_reached is False
+
+        first_kk = await mgr.async_play_next()
+        assert first_kk is not None and first_kk.uri == "apple_music://album/101"
+        assert played[-1][0] == "apple_music://album/101"
 
     asyncio.run(_run())
 

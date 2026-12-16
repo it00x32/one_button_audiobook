@@ -1,4 +1,4 @@
-"""Core state machine and coordinator for a single One Button Audiobook series."""
+"""Core state machine and coordinator for a One Button Audiobook instance."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from .storage import AudiobookState
 
 _LOGGER = logging.getLogger(__name__)
 
-FetchAlbumsFn = Callable[[], Awaitable[list[dict[str, Any]]]]
+FetchAlbumsFn = Callable[[str, str, str], Awaitable[list[dict[str, Any]]]]
 PlayAlbumFn = Callable[[str, bool, int | None], Awaitable[None]]
 StopPlaybackFn = Callable[[], Awaitable[None]]
 SaveStateFn = Callable[[AudiobookState], Awaitable[None]]
@@ -20,13 +20,17 @@ LoadStateFn = Callable[[], Awaitable[AudiobookState]]
 
 
 class AudiobookManager:
-    """Manages numbered audiobook albums, playback progression, and sync."""
+    """Manages numbered audiobook albums, playback progression, sync, and artist switching."""
 
     def __init__(
         self,
         *,
         entry_id: str,
+        device_name: str,
         artist_name: str,
+        artist_uri: str,
+        artist_item_id: str,
+        artist_provider: str,
         speaker_entity_id: str,
         use_start_volume: bool,
         start_volume: int | None,
@@ -38,7 +42,11 @@ class AudiobookManager:
         save_state: SaveStateFn,
     ) -> None:
         self.entry_id = entry_id
+        self.device_name = device_name
         self.artist_name = artist_name
+        self.artist_uri = artist_uri
+        self.artist_item_id = artist_item_id
+        self.artist_provider = artist_provider
         self.speaker_entity_id = speaker_entity_id
         self.use_start_volume = use_start_volume
         self.start_volume = start_volume
@@ -51,6 +59,11 @@ class AudiobookManager:
 
         self.state = AudiobookState(next_episode=self._initial_start_episode)
         self._listeners: list[Callable[[], None]] = []
+
+    @property
+    def has_artist(self) -> bool:
+        """Return True if an artist is currently configured."""
+        return bool(self.artist_uri and self.artist_name)
 
     def add_listener(self, callback: Callable[[], None]) -> Callable[[], None]:
         """Register a callback invoked whenever state changes."""
@@ -73,11 +86,35 @@ class AudiobookManager:
         use_start_volume: bool,
         start_volume: int | None,
     ) -> None:
-        """Apply updated options from OptionsFlow."""
+        """Apply updated speaker/volume options without changing the artist."""
         self.speaker_entity_id = speaker_entity_id
         self.use_start_volume = use_start_volume
         self.start_volume = start_volume
         self._notify_listeners()
+
+    async def async_switch_artist(
+        self,
+        *,
+        artist_name: str,
+        artist_uri: str,
+        artist_item_id: str,
+        artist_provider: str,
+        start_episode: int = 1,
+    ) -> int:
+        """Switch to a new artist, reload all albums from scratch, and start at start_episode (default 1)."""
+        self.artist_name = artist_name
+        self.artist_uri = artist_uri
+        self.artist_item_id = artist_item_id
+        self.artist_provider = artist_provider
+        self._initial_start_episode = max(1, int(start_episode))
+        self.state = AudiobookState(next_episode=self._initial_start_episode)
+
+        if not self.has_artist:
+            await self._save_state(self.state)
+            self._notify_listeners()
+            return 0
+
+        return await self.async_sync(apply_initial_start=True)
 
     @property
     def total_episodes(self) -> int:
@@ -105,8 +142,13 @@ class AudiobookManager:
         return self.get_album(self.state.next_episode)
 
     async def async_initialize(self) -> None:
-        """Load persisted state and perform an initial sync if no albums are cached."""
+        """Load persisted state and perform an initial sync if an artist is set and cache is empty."""
         loaded = await self._load_state()
+        if not self.has_artist:
+            self.state = AudiobookState(next_episode=1)
+            self._notify_listeners()
+            return
+
         if loaded.albums:
             self.state = loaded
             self._clamp_indices()
@@ -136,12 +178,23 @@ class AudiobookManager:
 
     async def async_sync(self, *, apply_initial_start: bool = False) -> int:
         """Fetch albums from Music Assistant, sort/number them, and preserve playback position."""
+        if not self.has_artist:
+            _LOGGER.warning(
+                "One Button Audiobook (%s): No artist selected yet; configure an artist in Options first.",
+                self.device_name,
+            )
+            return 0
+
         prev_current_album = self.current_album
         prev_next_album = self.next_album
         was_end_reached = self.state.end_reached
         prev_total = len(self.state.albums)
 
-        raw_albums = await self._fetch_albums()
+        raw_albums = await self._fetch_albums(
+            self.artist_name,
+            self.artist_item_id,
+            self.artist_provider,
+        )
         new_albums = deduplicate_and_sort_albums(raw_albums)
         uri_to_index = {album.uri: album.index for album in new_albums}
 
@@ -209,6 +262,13 @@ class AudiobookManager:
 
     async def async_play_next(self) -> AlbumEntry | None:
         """Play the next album and advance the counter; stop without looping at the end."""
+        if not self.has_artist:
+            _LOGGER.warning(
+                "One Button Audiobook (%s): No artist selected yet; configure an artist in Options first.",
+                self.device_name,
+            )
+            return None
+
         if not self.state.albums:
             _LOGGER.warning(
                 "One Button Audiobook (%s): No albums synced yet; run Sync first.",
@@ -252,7 +312,7 @@ class AudiobookManager:
         if album is None:
             _LOGGER.info(
                 "One Button Audiobook (%s): No current episode to replay yet.",
-                self.artist_name,
+                self.device_name,
             )
             return None
 

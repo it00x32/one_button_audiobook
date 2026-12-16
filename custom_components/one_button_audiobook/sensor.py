@@ -43,9 +43,9 @@ class AudiobookStatusSensor(SensorEntity):
         self._attr_unique_id = f"{manager.entry_id}_status"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, manager.entry_id)},
-            name=manager.artist_name,
+            name=manager.device_name,
             manufacturer="One Button Audiobook",
-            model="Music Assistant Audiobook Series",
+            model="Music Assistant Audiobook Player",
         )
 
     async def async_added_to_hass(self) -> None:
@@ -60,7 +60,9 @@ class AudiobookStatusSensor(SensorEntity):
 
     @property
     def native_value(self) -> str:
-        """Return current episode title, finished state, or ready state."""
+        """Return current episode title, finished state, ready state, or no_artist."""
+        if not self._manager.has_artist:
+            return "no_artist"
         if self._manager.total_episodes == 0:
             return "no_albums"
         if self._manager.state.end_reached:
@@ -117,9 +119,9 @@ class TotalAlbumsSensor(SensorEntity):
         self._attr_unique_id = f"{manager.entry_id}_total_albums"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, manager.entry_id)},
-            name=manager.artist_name,
+            name=manager.device_name,
             manufacturer="One Button Audiobook",
-            model="Music Assistant Audiobook Series",
+            model="Music Assistant Audiobook Player",
         )
 
     async def async_added_to_hass(self) -> None:

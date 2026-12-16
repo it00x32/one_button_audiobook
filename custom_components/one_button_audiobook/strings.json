@@ -3,32 +3,31 @@
     "step": {
       "user": {
         "title": "One Button Audiobook",
-        "description": "Select your Music Assistant instance and search for an audiobook artist (e.g. Sherlock Holmes Chronicles).",
+        "description": "Set up a general audiobook player with permanent buttons. You can choose or change the artist anytime via Configure.",
         "data": {
+          "name": "Name",
           "ma_config_entry_id": "Music Assistant instance",
-          "artist_search": "Artist name"
-        }
-      },
-      "select_artist": {
-        "title": "Select Artist & Speaker",
-        "description": "Choose the artist, target speaker, optional start volume, and starting episode.",
-        "data": {
-          "artist_uri": "Artist",
           "speaker_entity_id": "Target speaker",
           "use_start_volume": "Set start volume before playback",
           "start_volume": "Start volume (%)",
+          "artist_search": "Search artist now (optional)"
+        }
+      },
+      "select_artist": {
+        "title": "Select Artist",
+        "description": "Choose the initial artist and starting episode.",
+        "data": {
+          "artist_uri": "Artist",
           "start_episode": "Start at episode number"
         }
       }
     },
     "error": {
-      "empty_query": "Please enter an artist name.",
       "no_artists_found": "No matching artists found in Music Assistant.",
       "cannot_connect": "Could not query Music Assistant.",
       "unknown": "Unexpected error occurred."
     },
     "abort": {
-      "already_configured": "This artist is already configured.",
       "music_assistant_not_configured": "Music Assistant must be configured in Home Assistant first."
     }
   },
@@ -36,13 +35,27 @@
     "step": {
       "init": {
         "title": "One Button Audiobook Options",
-        "description": "Adjust the target speaker or optional start volume. Playback always stops automatically after the album finishes.",
+        "description": "Current artist: {current_artist}. Leave artist search empty to keep the current artist, or enter a name to switch (reloads albums and starts at episode 1).",
         "data": {
           "speaker_entity_id": "Target speaker",
           "use_start_volume": "Set start volume before playback",
-          "start_volume": "Start volume (%)"
+          "start_volume": "Start volume (%)",
+          "artist_search": "Change artist (search name, optional)"
+        }
+      },
+      "select_artist": {
+        "title": "Select New Artist",
+        "description": "All albums of the selected artist will be freshly synced and playback will start at the chosen episode (default: 1).",
+        "data": {
+          "artist_uri": "Artist",
+          "start_episode": "Start at episode number"
         }
       }
+    },
+    "error": {
+      "no_artists_found": "No matching artists found in Music Assistant.",
+      "cannot_connect": "Could not query Music Assistant.",
+      "unknown": "Unexpected error occurred."
     }
   },
   "entity": {

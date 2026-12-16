@@ -3,32 +3,31 @@
     "step": {
       "user": {
         "title": "One Button Audiobook",
-        "description": "Wähle deine Music-Assistant-Instanz und suche nach einem Hörspiel-Interpreten (z. B. Sherlock Holmes Chronicles).",
+        "description": "Richte einen allgemeinen Hörspiel-Player mit festen Buttons ein. Der Interpret lässt sich jederzeit über Konfigurieren wählen oder wechseln.",
         "data": {
+          "name": "Name",
           "ma_config_entry_id": "Music-Assistant-Instanz",
-          "artist_search": "Interpret suchen"
-        }
-      },
-      "select_artist": {
-        "title": "Interpret & Lautsprecher wählen",
-        "description": "Wähle den Interpreten, den Ziel-Lautsprecher, optional eine Start-Lautstärke und die Start-Folge.",
-        "data": {
-          "artist_uri": "Interpret",
           "speaker_entity_id": "Ziel-Lautsprecher",
           "use_start_volume": "Start-Lautstärke vor dem Abspielen setzen",
           "start_volume": "Start-Lautstärke (%)",
+          "artist_search": "Interpret direkt suchen (optional)"
+        }
+      },
+      "select_artist": {
+        "title": "Interpret wählen",
+        "description": "Wähle den Interpreten und optional die Start-Folge.",
+        "data": {
+          "artist_uri": "Interpret",
           "start_episode": "Starten ab Folge"
         }
       }
     },
     "error": {
-      "empty_query": "Bitte gib einen Interpreten ein.",
       "no_artists_found": "Keine passenden Interpreten in Music Assistant gefunden.",
       "cannot_connect": "Verbindung zu Music Assistant fehlgeschlagen.",
       "unknown": "Ein unerwarteter Fehler ist aufgetreten."
     },
     "abort": {
-      "already_configured": "Dieser Interpret ist bereits eingerichtet.",
       "music_assistant_not_configured": "Music Assistant muss zuerst in Home Assistant eingerichtet werden."
     }
   },
@@ -36,13 +35,27 @@
     "step": {
       "init": {
         "title": "One Button Audiobook Optionen",
-        "description": "Ziel-Lautsprecher oder optionale Start-Lautstärke anpassen. Die Wiedergabe stoppt immer automatisch nach dem Album.",
+        "description": "Aktueller Interpret: {current_artist}. Suchfeld leer lassen, um den aktuellen Interpreten zu behalten, oder einen neuen Namen eingeben (lädt Alben neu und startet bei Folge 1).",
         "data": {
           "speaker_entity_id": "Ziel-Lautsprecher",
           "use_start_volume": "Start-Lautstärke vor dem Abspielen setzen",
-          "start_volume": "Start-Lautstärke (%)"
+          "start_volume": "Start-Lautstärke (%)",
+          "artist_search": "Interpret wechseln (Suche, optional)"
+        }
+      },
+      "select_artist": {
+        "title": "Neuen Interpreten wählen",
+        "description": "Alle Alben des gewählten Interpreten werden neu geladen und starten bei der gewählten Folge (Standard: 1).",
+        "data": {
+          "artist_uri": "Interpret",
+          "start_episode": "Starten ab Folge"
         }
       }
+    },
+    "error": {
+      "no_artists_found": "Keine passenden Interpreten in Music Assistant gefunden.",
+      "cannot_connect": "Verbindung zu Music Assistant fehlgeschlagen.",
+      "unknown": "Ein unerwarteter Fehler ist aufgetreten."
     }
   },
   "entity": {

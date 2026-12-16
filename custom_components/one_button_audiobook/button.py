@@ -39,9 +39,9 @@ class _BaseAudiobookButton(ButtonEntity):
         self._attr_unique_id = f"{manager.entry_id}_{suffix}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, manager.entry_id)},
-            name=manager.artist_name,
+            name=manager.device_name,
             manufacturer="One Button Audiobook",
-            model="Music Assistant Audiobook Series",
+            model="Music Assistant Audiobook Player",
         )
 
 

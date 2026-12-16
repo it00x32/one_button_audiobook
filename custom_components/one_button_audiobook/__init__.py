@@ -12,11 +12,13 @@ from .const import (
     CONF_ARTIST_ITEM_ID,
     CONF_ARTIST_NAME,
     CONF_ARTIST_PROVIDER,
+    CONF_ARTIST_URI,
     CONF_MA_CONFIG_ENTRY_ID,
     CONF_SPEAKER_ENTITY_ID,
     CONF_START_EPISODE,
     CONF_START_VOLUME,
     CONF_USE_START_VOLUME,
+    DEFAULT_NAME,
     DEFAULT_START_EPISODE,
     DEFAULT_START_VOLUME,
     DEFAULT_USE_START_VOLUME,
@@ -41,14 +43,17 @@ def _get_option(entry: ConfigEntry, key: str, default: Any) -> Any:
 async def async_setup_entry(hass: HomeAssistant, entry: AudiobookConfigEntry) -> bool:
     """Set up One Button Audiobook from a config entry."""
     ma_entry_id: str = entry.data[CONF_MA_CONFIG_ENTRY_ID]
-    artist_name: str = entry.data[CONF_ARTIST_NAME]
-    artist_item_id: str = entry.data[CONF_ARTIST_ITEM_ID]
-    artist_provider: str = entry.data[CONF_ARTIST_PROVIDER]
+    device_name: str = entry.title or DEFAULT_NAME
+
+    artist_name: str = str(_get_option(entry, CONF_ARTIST_NAME, "") or "")
+    artist_uri: str = str(_get_option(entry, CONF_ARTIST_URI, "") or "")
+    artist_item_id: str = str(_get_option(entry, CONF_ARTIST_ITEM_ID, "") or "")
+    artist_provider: str = str(_get_option(entry, CONF_ARTIST_PROVIDER, "") or "")
     initial_start_episode: int = int(
-        entry.data.get(CONF_START_EPISODE, DEFAULT_START_EPISODE)
+        _get_option(entry, CONF_START_EPISODE, DEFAULT_START_EPISODE)
     )
 
-    speaker_entity_id: str = _get_option(entry, CONF_SPEAKER_ENTITY_ID, "")
+    speaker_entity_id: str = str(_get_option(entry, CONF_SPEAKER_ENTITY_ID, "") or "")
     use_start_volume: bool = bool(
         _get_option(entry, CONF_USE_START_VOLUME, DEFAULT_USE_START_VOLUME)
     )
@@ -58,13 +63,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: AudiobookConfigEntry) ->
 
     store = AudiobookStore(hass, entry.entry_id)
 
-    async def _fetch_albums() -> list[dict[str, Any]]:
+    async def _fetch_albums(
+        name: str, item_id: str, provider: str
+    ) -> list[dict[str, Any]]:
         return await async_fetch_artist_albums(
             hass,
             ma_entry_id,
-            artist_name,
-            artist_item_id,
-            artist_provider,
+            name,
+            item_id,
+            provider,
         )
 
     async def _play_album(
@@ -85,7 +92,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AudiobookConfigEntry) ->
 
     manager = AudiobookManager(
         entry_id=entry.entry_id,
+        device_name=device_name,
         artist_name=artist_name,
+        artist_uri=artist_uri,
+        artist_item_id=artist_item_id,
+        artist_provider=artist_provider,
         speaker_entity_id=speaker_entity_id,
         use_start_volume=use_start_volume,
         start_volume=start_volume,
@@ -102,7 +113,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AudiobookConfigEntry) ->
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning(
             "Initial album sync failed for '%s' (%s); entities will still be created so you can retry Sync.",
-            artist_name,
+            artist_name or device_name,
             err,
         )
 
@@ -116,15 +127,39 @@ async def async_setup_entry(hass: HomeAssistant, entry: AudiobookConfigEntry) ->
 async def _async_options_updated(
     hass: HomeAssistant, entry: AudiobookConfigEntry
 ) -> None:
-    """Handle options update without reloading the entire entry."""
+    """Handle options update live, including switching to a new artist."""
     manager = entry.runtime_data
     manager.update_options(
-        speaker_entity_id=_get_option(entry, CONF_SPEAKER_ENTITY_ID, ""),
+        speaker_entity_id=str(_get_option(entry, CONF_SPEAKER_ENTITY_ID, "") or ""),
         use_start_volume=bool(
             _get_option(entry, CONF_USE_START_VOLUME, DEFAULT_USE_START_VOLUME)
         ),
         start_volume=int(_get_option(entry, CONF_START_VOLUME, DEFAULT_START_VOLUME)),
     )
+
+    new_artist_uri = str(_get_option(entry, CONF_ARTIST_URI, "") or "")
+    new_artist_name = str(_get_option(entry, CONF_ARTIST_NAME, "") or "")
+    new_artist_item_id = str(_get_option(entry, CONF_ARTIST_ITEM_ID, "") or "")
+    new_artist_provider = str(_get_option(entry, CONF_ARTIST_PROVIDER, "") or "")
+    new_start_episode = int(
+        _get_option(entry, CONF_START_EPISODE, DEFAULT_START_EPISODE)
+    )
+
+    if new_artist_uri != manager.artist_uri:
+        try:
+            await manager.async_switch_artist(
+                artist_name=new_artist_name,
+                artist_uri=new_artist_uri,
+                artist_item_id=new_artist_item_id,
+                artist_provider=new_artist_provider,
+                start_episode=new_start_episode,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "Album sync after switching artist to '%s' failed (%s); retry via Sync button.",
+                new_artist_name,
+                err,
+            )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: AudiobookConfigEntry) -> bool:

@@ -17,7 +17,7 @@ Eine Home-Assistant-Custom-Integration im Stil des *Hörspielhelfers* auf Basis 
 - **Optionale Start-Lautstärke:** Setzt den Ziel-Lautsprecher vor dem Start automatisch auf eine gewünschte Lautstärke (z. B. 25 %).
 - **Natürliche Folgen-Sortierung & Sync (`Sync albums`):** Sortiert `Folge 1`, `Folge 2`, …, `Folge 10`, `Folge 131.1`, `Folge 131.2` korrekt numerisch, dedupliziert Bibliothek & Streaming-Provider und behält beim erneuten Sync die aktuelle Position bei.
 - **Gesamtanzahl als Sensor (`Synced albums` / `Gesyncte Alben`):** Zeigt direkt die Gesamtanzahl der synchronisierten Alben als eigene Sensor-Entity an.
-- **Mehrere Serien:** Jede Einrichtung erstellt ein eigenes Gerät in Home Assistant.
+- **Stabile Buttons & jederzeit wechselbarer Interpret:** Alle Entities gehören zu einem festen Gerät (Standard: `One Button Audiobook`). Der Interpret lässt sich jederzeit über **Konfigurieren** wechseln (lädt Alben neu und startet bei Folge 1), ohne deine Fernbedienungs-Automation anzupassen.
 
 ## Voraussetzungen
 
@@ -37,18 +37,18 @@ Den Ordner `custom_components/one_button_audiobook` nach `/config/custom_compone
 ## Einrichtung
 
 1. **Einstellungen → Geräte & Dienste → Integration hinzufügen → One Button Audiobook**
-2. Music-Assistant-Instanz wählen und nach dem gewünschten Interpreten suchen (z. B. `Sherlock Holmes Chronicles`).
-3. Interpreten, Ziel-Lautsprecher, optionale Start-Lautstärke und Start-Folge auswählen.
+2. Namen (Standard: `One Button Audiobook`), Music-Assistant-Instanz, Ziel-Lautsprecher und optional Start-Lautstärke wählen.
+3. Interpreten direkt suchen (oder später jederzeit über **Konfigurieren** auswählen bzw. wechseln).
 
 ## Beispiel-Automation (Fernbedienung am Bett)
 
 ```yaml
-alias: "Bett-Schalter: Nächste Sherlock-Folge"
+alias: "Bett-Schalter: Nächste Hörspiel-Folge"
 trigger:
   - platform: state
     entity_id: event.nachttisch_taster
 action:
   - action: button.press
     target:
-      entity_id: button.sherlock_holmes_chronicles_play_next_episode
+      entity_id: button.one_button_audiobook_play_next_episode
 ```
