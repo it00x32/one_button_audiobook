@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import logging
 from typing import Any
+from urllib.parse import urlencode
 
 _LOGGER = logging.getLogger(__name__)
+_ITUNES_TIMEOUT = 15
 
 
 @dataclass(slots=True)
@@ -175,6 +178,252 @@ async def async_search_artists(
     return results
 
 
+async def _async_fetch_mass_artist_albums(
+    mass: Any,
+    artist_item_id: str,
+    artist_provider: str,
+) -> list[dict[str, Any]]:
+    """Fetch albums for a single (item_id, provider) pair from the direct MA client."""
+    music = getattr(mass, "music", None)
+    get_artist_albums = getattr(music, "get_artist_albums", None)
+    if callable(get_artist_albums):
+        try:
+            albums = await get_artist_albums(
+                item_id=artist_item_id,
+                provider_instance_id_or_domain=artist_provider,
+                in_library_only=False,
+            )
+            if albums:
+                return [_serialize_album_object(album) for album in albums]
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "Direct Music Assistant music.get_artist_albums(%s, %s) failed (%s); trying send_command",
+                artist_item_id,
+                artist_provider,
+                err,
+            )
+
+    send_command = getattr(mass, "send_command", None)
+    if callable(send_command):
+        try:
+            albums = await send_command(
+                "music/artists/artist_albums",
+                item_id=artist_item_id,
+                provider_instance_id_or_domain=artist_provider,
+                in_library_only=False,
+            )
+            if albums:
+                return [_serialize_album_object(album) for album in albums]
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "Direct Music Assistant send_command(music/artists/artist_albums, %s, %s) failed (%s)",
+                artist_item_id,
+                artist_provider,
+                err,
+            )
+
+    return []
+
+
+async def _async_get_artist_provider_mappings(
+    mass: Any,
+    artist_item_id: str,
+    artist_provider: str,
+) -> list[tuple[str, str]]:
+    """Return list of (provider_domain_or_instance, item_id) mappings for an artist."""
+    artist_obj: Any = None
+    music = getattr(mass, "music", None)
+    get_artist = getattr(music, "get_artist", None)
+    if callable(get_artist):
+        try:
+            artist_obj = await get_artist(
+                item_id=artist_item_id,
+                provider_instance_id_or_domain=artist_provider,
+            )
+        except Exception:  # noqa: BLE001
+            artist_obj = None
+
+    if artist_obj is None:
+        send_command = getattr(mass, "send_command", None)
+        if callable(send_command):
+            try:
+                artist_obj = await send_command(
+                    "music/artists/get_artist",
+                    item_id=artist_item_id,
+                    provider_instance_id_or_domain=artist_provider,
+                )
+            except Exception:  # noqa: BLE001
+                artist_obj = None
+
+    if artist_obj is None:
+        return []
+
+    raw_mappings = (
+        artist_obj.get("provider_mappings")
+        if isinstance(artist_obj, dict)
+        else getattr(artist_obj, "provider_mappings", None)
+    ) or []
+
+    mappings: list[tuple[str, str]] = []
+    for mapping in raw_mappings:
+        if isinstance(mapping, dict):
+            prov = str(
+                mapping.get("provider_instance")
+                or mapping.get("provider_domain")
+                or ""
+            )
+            item_id = str(mapping.get("item_id") or "")
+        else:
+            prov = str(
+                getattr(mapping, "provider_instance", None)
+                or getattr(mapping, "provider_domain", None)
+                or ""
+            )
+            item_id = str(getattr(mapping, "item_id", None) or "")
+        if prov and item_id:
+            mappings.append((prov, item_id))
+    return mappings
+
+
+def _has_apple_music_provider(mass: Any) -> str | None:
+    """Return the Apple Music provider domain/instance if configured in Music Assistant."""
+    providers = getattr(mass, "providers", None)
+    if providers is None:
+        return None
+    items = providers.values() if isinstance(providers, dict) else providers
+    for prov in items:
+        domain = str(
+            prov.get("domain", "")
+            if isinstance(prov, dict)
+            else getattr(prov, "domain", "") or ""
+        )
+        if domain == "apple_music":
+            return "apple_music"
+    return None
+
+
+async def _async_http_get_json(hass: Any, url: str) -> dict[str, Any]:
+    """Fetch JSON from an HTTP endpoint using Home Assistant's aiohttp session."""
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    session = async_get_clientsession(hass)
+    async with session.get(url, timeout=_ITUNES_TIMEOUT) as resp:
+        resp.raise_for_status()
+        text = await resp.text()
+        return json.loads(text)
+
+
+async def _async_fetch_itunes_artist_albums(
+    hass: Any,
+    artist_name: str,
+    apple_artist_id: str | None,
+    apple_provider: str = "apple_music",
+) -> list[dict[str, Any]]:
+    """Fetch full Apple Music catalog discography via public iTunes Lookup API.
+
+    Music Assistant's Apple Music provider caps get_artist_albums at ARTIST_ALBUMS_LIMIT (100).
+    Querying iTunes Lookup (default + sort=recent when >=200) retrieves up to 350+ albums
+    with exact Apple Music catalog collectionIds playable via apple_music://album/<id>.
+    """
+    country = (
+        str(getattr(getattr(hass, "config", None), "country", None) or "de")
+        .strip()
+        .lower()
+        or "de"
+    )
+    resolved_id = apple_artist_id if (apple_artist_id and apple_artist_id.isdigit()) else None
+
+    try:
+        if resolved_id is None:
+            qs = urlencode(
+                {
+                    "term": artist_name,
+                    "entity": "musicArtist",
+                    "country": country,
+                    "limit": 10,
+                }
+            )
+            search_data = await _async_http_get_json(
+                hass, f"https://itunes.apple.com/search?{qs}"
+            )
+            target_lower = artist_name.casefold().strip()
+            for item in search_data.get("results", []):
+                if str(item.get("artistName", "")).casefold().strip() == target_lower:
+                    aid = item.get("artistId")
+                    if aid is not None:
+                        resolved_id = str(aid)
+                        break
+
+        if not resolved_id:
+            return []
+
+        base_params = {
+            "id": resolved_id,
+            "entity": "album",
+            "country": country,
+            "limit": 200,
+        }
+        first_data = await _async_http_get_json(
+            hass, f"https://itunes.apple.com/lookup?{urlencode(base_params)}"
+        )
+        raw_collections = [
+            item
+            for item in first_data.get("results", [])
+            if item.get("wrapperType") == "collection"
+        ]
+
+        # If the 200-item cap was hit (e.g. Die drei ???), also fetch sorted by recent
+        if len(raw_collections) >= 200:
+            recent_params = {**base_params, "sort": "recent"}
+            recent_data = await _async_http_get_json(
+                hass, f"https://itunes.apple.com/lookup?{urlencode(recent_params)}"
+            )
+            raw_collections.extend(
+                item
+                for item in recent_data.get("results", [])
+                if item.get("wrapperType") == "collection"
+            )
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug(
+            "iTunes catalog supplement for '%s' (id=%s) failed: %s",
+            artist_name,
+            resolved_id,
+            err,
+        )
+        return []
+
+    albums: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for item in raw_collections:
+        cid = item.get("collectionId")
+        name = str(item.get("collectionName") or "").strip()
+        if cid is None or not name:
+            continue
+        cid_str = str(cid)
+        if cid_str in seen_ids:
+            continue
+        seen_ids.add(cid_str)
+
+        artwork = str(item.get("artworkUrl100") or "")
+        if artwork:
+            artwork = artwork.replace("100x100bb", "600x600bb")
+        release_date = str(item.get("releaseDate") or "")
+        year: int | None = None
+        if len(release_date) >= 4 and release_date[:4].isdigit():
+            year = int(release_date[:4])
+
+        albums.append(
+            {
+                "name": name,
+                "uri": f"{apple_provider}://album/{cid_str}",
+                "image": artwork or None,
+                "year": year,
+            }
+        )
+
+    return albums
+
+
 async def async_fetch_artist_albums(
     hass: Any,
     ma_config_entry_id: str,
@@ -182,47 +431,86 @@ async def async_fetch_artist_albums(
     artist_item_id: str,
     artist_provider: str,
 ) -> list[dict[str, Any]]:
-    """Fetch all albums for an artist (direct MA client without 100-item cap, with HA service fallback)."""
+    """Fetch all albums for an artist across MA library, streaming providers, and Apple Music catalog."""
+    combined: list[dict[str, Any]] = []
+    apple_provider: str | None = (
+        artist_provider if artist_provider.startswith("apple_music") else None
+    )
+    apple_artist_id: str | None = (
+        artist_item_id if (apple_provider and artist_item_id.isdigit()) else None
+    )
+
     mass = _get_mass_client(hass, ma_config_entry_id)
     if mass is not None:
-        music = getattr(mass, "music", None)
-        get_artist_albums = getattr(music, "get_artist_albums", None)
-        if callable(get_artist_albums):
-            try:
-                albums = await get_artist_albums(
-                    item_id=artist_item_id,
-                    provider_instance_id_or_domain=artist_provider,
-                    in_library_only=False,
-                )
-                if albums:
-                    return [_serialize_album_object(album) for album in albums]
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.warning(
-                    "Direct Music Assistant music.get_artist_albums(%s, %s) failed (%s); trying send_command",
-                    artist_item_id,
-                    artist_provider,
-                    err,
-                )
+        combined.extend(
+            await _async_fetch_mass_artist_albums(mass, artist_item_id, artist_provider)
+        )
 
-        send_command = getattr(mass, "send_command", None)
-        if callable(send_command):
+        # If a library artist was selected, also query its linked streaming provider mappings
+        # (and exact-name streaming matches) so we don't get stuck with only locally saved albums.
+        if artist_provider == "library":
+            queried: set[tuple[str, str]] = {(artist_provider, artist_item_id)}
+            mappings = await _async_get_artist_provider_mappings(
+                mass, artist_item_id, artist_provider
+            )
+            for prov, item_id in mappings:
+                if prov.startswith("apple_music"):
+                    apple_provider = apple_provider or "apple_music"
+                    if item_id.isdigit():
+                        apple_artist_id = apple_artist_id or item_id
+                if prov != "library" and (prov, item_id) not in queried:
+                    queried.add((prov, item_id))
+                    combined.extend(
+                        await _async_fetch_mass_artist_albums(mass, item_id, prov)
+                    )
+
+            # Also check artist search for exact-name provider matches not linked on the library entry
             try:
-                albums = await send_command(
-                    "music/artists/artist_albums",
-                    item_id=artist_item_id,
-                    provider_instance_id_or_domain=artist_provider,
-                    in_library_only=False,
+                candidates = await async_search_artists(
+                    hass, ma_config_entry_id, artist_name, limit=15
                 )
-                if albums:
-                    return [_serialize_album_object(album) for album in albums]
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.warning(
-                    "Direct Music Assistant send_command(music/artists/artist_albums, %s, %s) failed (%s); "
-                    "falling back to music_assistant.search",
-                    artist_item_id,
-                    artist_provider,
-                    err,
-                )
+            except Exception:  # noqa: BLE001
+                candidates = []
+
+            target_lower = artist_name.casefold().strip()
+            for cand in candidates:
+                if cand.name.casefold().strip() != target_lower:
+                    continue
+                if cand.provider.startswith("apple_music"):
+                    apple_provider = apple_provider or "apple_music"
+                    if cand.item_id.isdigit():
+                        apple_artist_id = apple_artist_id or cand.item_id
+                if cand.provider != "library" and (cand.provider, cand.item_id) not in queried:
+                    queried.add((cand.provider, cand.item_id))
+                    combined.extend(
+                        await _async_fetch_mass_artist_albums(
+                            mass, cand.item_id, cand.provider
+                        )
+                    )
+
+        # Detect Apple Music from returned album URIs or active MA providers (when library had few hits)
+        if apple_provider is None:
+            for album in combined:
+                uri = str(album.get("uri") or "")
+                if uri.startswith("apple_music://"):
+                    apple_provider = "apple_music"
+                    break
+        if apple_provider is None and artist_provider == "library":
+            apple_provider = _has_apple_music_provider(mass)
+
+    # Supplement Apple Music artists via iTunes Lookup to bypass Music Assistant's 100-album cap
+    if apple_provider is not None:
+        itunes_albums = await _async_fetch_itunes_artist_albums(
+            hass,
+            artist_name=artist_name,
+            apple_artist_id=apple_artist_id,
+            apple_provider="apple_music",
+        )
+        if itunes_albums:
+            combined.extend(itunes_albums)
+
+    if combined:
+        return combined
 
     response = await hass.services.async_call(
         "music_assistant",

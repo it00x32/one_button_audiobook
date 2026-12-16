@@ -9,7 +9,7 @@ import sys
 import types
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 _PKG_DIR = (
     Path(__file__).resolve().parents[1] / "custom_components" / "one_button_audiobook"
@@ -46,6 +46,7 @@ def _make_hass(
         else None
     )
     return SimpleNamespace(
+        config=SimpleNamespace(country="DE"),
         config_entries=SimpleNamespace(async_get_entry=lambda _entry_id: entry),
         services=SimpleNamespace(
             async_call=AsyncMock(return_value=search_response or {})
@@ -53,13 +54,13 @@ def _make_hass(
     )
 
 
-def test_fetch_artist_albums_via_get_artist_albums() -> None:
-    """Uses mass.music.get_artist_albums when available."""
+def test_fetch_artist_albums_via_get_artist_albums_non_apple() -> None:
+    """Uses mass.music.get_artist_albums and does not call iTunes for non-Apple providers."""
 
     async def _run() -> None:
         album_obj = SimpleNamespace(
             name="Folge 1: Die Moriarty-Lüge",
-            uri="apple_music://album/1",
+            uri="spotify://album/1",
             image=SimpleNamespace(path="https://example.com/1.jpg"),
             year=2013,
         )
@@ -69,23 +70,25 @@ def test_fetch_artist_albums_via_get_artist_albums() -> None:
         )
         hass = _make_hass(mass)
 
-        albums = await ma_client.async_fetch_artist_albums(
-            hass, "ma_entry", "Sherlock Holmes Chronicles", "52", "library"
-        )
+        with patch.object(ma_client, "_async_http_get_json", AsyncMock()) as http_mock:
+            albums = await ma_client.async_fetch_artist_albums(
+                hass, "ma_entry", "Sherlock Holmes Chronicles", "abc", "spotify"
+            )
 
         assert albums == [
             {
                 "name": "Folge 1: Die Moriarty-Lüge",
-                "uri": "apple_music://album/1",
+                "uri": "spotify://album/1",
                 "image": "https://example.com/1.jpg",
                 "year": 2013,
             }
         ]
         get_artist_albums.assert_awaited_once_with(
-            item_id="52",
-            provider_instance_id_or_domain="library",
+            item_id="abc",
+            provider_instance_id_or_domain="spotify",
             in_library_only=False,
         )
+        http_mock.assert_not_awaited()
         hass.services.async_call.assert_not_awaited()
 
     asyncio.run(_run())
@@ -98,7 +101,7 @@ def test_fetch_artist_albums_via_send_command_fallback() -> None:
         raw_albums = [
             {
                 "name": "Folge 2: Die Zeitmaschine",
-                "provider": "apple_music",
+                "provider": "spotify",
                 "item_id": "222",
                 "year": 2013,
                 "metadata": {
@@ -114,24 +117,125 @@ def test_fetch_artist_albums_via_send_command_fallback() -> None:
         hass = _make_hass(mass)
 
         albums = await ma_client.async_fetch_artist_albums(
-            hass, "ma_entry", "Sherlock Holmes Chronicles", "52", "library"
+            hass, "ma_entry", "Sherlock Holmes Chronicles", "abc", "spotify"
         )
 
         assert albums == [
             {
                 "name": "Folge 2: Die Zeitmaschine",
-                "uri": "apple_music://album/222",
+                "uri": "spotify://album/222",
                 "image": "https://example.com/thumb.jpg",
                 "year": 2013,
             }
         ]
         send_command.assert_awaited_once_with(
             "music/artists/artist_albums",
-            item_id="52",
-            provider_instance_id_or_domain="library",
+            item_id="abc",
+            provider_instance_id_or_domain="spotify",
             in_library_only=False,
         )
-        hass.services.async_call.assert_not_awaited()
+
+    asyncio.run(_run())
+
+
+def test_fetch_library_artist_supplements_with_itunes_catalog() -> None:
+    """Library artist linked to Apple Music gets full catalog via iTunes Lookup."""
+
+    async def _run() -> None:
+        lib_album = SimpleNamespace(
+            name="Folge 131.2: Der Fluch der Mandragora, 2.Teil",
+            uri="library://album/32",
+            image=None,
+            year=2025,
+        )
+        lib_artist = SimpleNamespace(
+            provider_mappings=[
+                SimpleNamespace(provider_domain="apple_music", provider_instance="apple_music--1", item_id="970177710")
+            ]
+        )
+        get_artist_albums = AsyncMock(side_effect=[[lib_album], []])
+        get_artist = AsyncMock(return_value=lib_artist)
+        search = AsyncMock(return_value=SimpleNamespace(artists=[]))
+        mass = SimpleNamespace(
+            music=SimpleNamespace(
+                get_artist_albums=get_artist_albums,
+                get_artist=get_artist,
+                search=search,
+            )
+        )
+        hass = _make_hass(mass)
+
+        itunes_lookup = {
+            "results": [
+                {"wrapperType": "artist", "artistId": 970177710, "artistName": "Sherlock Holmes Chronicles"},
+                {
+                    "wrapperType": "collection",
+                    "collectionId": 1451507025,
+                    "collectionName": "Folge 1: Die Moriarty-Lüge",
+                    "artworkUrl100": "https://img/100x100bb.jpg",
+                    "releaseDate": "2013-01-01T00:00:00Z",
+                },
+                {
+                    "wrapperType": "collection",
+                    "collectionId": 1451507026,
+                    "collectionName": "Folge 2: Die Zeitmaschine",
+                    "artworkUrl100": "https://img/100x100bb.jpg",
+                    "releaseDate": "2013-02-01T00:00:00Z",
+                },
+            ]
+        }
+
+        with patch.object(ma_client, "_async_http_get_json", AsyncMock(return_value=itunes_lookup)) as http_mock:
+            albums = await ma_client.async_fetch_artist_albums(
+                hass, "ma_entry", "Sherlock Holmes Chronicles", "52", "library"
+            )
+
+        assert len(albums) == 3
+        uris = {a["uri"] for a in albums}
+        assert "library://album/32" in uris
+        assert "apple_music://album/1451507025" in uris
+        assert "apple_music://album/1451507026" in uris
+        assert any(a["image"] == "https://img/600x600bb.jpg" for a in albums)
+        http_mock.assert_awaited_once()
+
+    asyncio.run(_run())
+
+
+def test_itunes_lookup_fetches_sort_recent_when_hitting_200_cap() -> None:
+    """When iTunes Lookup returns 200 albums, also fetches sort=recent and merges."""
+
+    async def _run() -> None:
+        batch1 = [
+            {
+                "wrapperType": "collection",
+                "collectionId": i,
+                "collectionName": f"Folge {i}",
+                "releaseDate": "2010-01-01T00:00:00Z",
+            }
+            for i in range(1, 201)
+        ]
+        batch2 = [
+            {
+                "wrapperType": "collection",
+                "collectionId": i,
+                "collectionName": f"Folge {i}",
+                "releaseDate": "2024-01-01T00:00:00Z",
+            }
+            for i in range(150, 251)
+        ]
+        http_mock = AsyncMock(
+            side_effect=[{"results": batch1}, {"results": batch2}]
+        )
+        hass = _make_hass(None)
+
+        with patch.object(ma_client, "_async_http_get_json", http_mock):
+            albums = await ma_client._async_fetch_itunes_artist_albums(
+                hass, "Die drei ???", "201306317", "apple_music"
+            )
+
+        assert len(albums) == 250
+        assert http_mock.await_count == 2
+        assert "sort=recent" in http_mock.call_args_list[1].args[1]
 
     asyncio.run(_run())
 
@@ -148,13 +252,13 @@ def test_fetch_artist_albums_falls_back_to_ha_search_service() -> None:
                 "albums": [
                     {
                         "name": "Folge 1: Test",
-                        "uri": "apple_music://album/1",
+                        "uri": "spotify://album/1",
                         "image": "https://example.com/1.jpg",
                         "artists": [{"name": "Sherlock Holmes Chronicles"}],
                     },
                     {
                         "name": "Unrelated Album",
-                        "uri": "apple_music://album/99",
+                        "uri": "spotify://album/99",
                         "artists": [{"name": "Other Artist"}],
                     },
                 ]
@@ -162,7 +266,7 @@ def test_fetch_artist_albums_falls_back_to_ha_search_service() -> None:
         )
 
         albums = await ma_client.async_fetch_artist_albums(
-            hass, "ma_entry", "Sherlock Holmes Chronicles", "52", "library"
+            hass, "ma_entry", "Sherlock Holmes Chronicles", "abc", "spotify"
         )
 
         assert len(albums) == 1
