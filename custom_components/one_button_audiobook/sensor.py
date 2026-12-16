@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -20,8 +20,14 @@ async def async_setup_entry(
     entry: AudiobookConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up the status sensor for a One Button Audiobook config entry."""
-    async_add_entities([AudiobookStatusSensor(entry.runtime_data)])
+    """Set up sensor entities for a One Button Audiobook config entry."""
+    manager = entry.runtime_data
+    async_add_entities(
+        [
+            AudiobookStatusSensor(manager),
+            TotalAlbumsSensor(manager),
+        ]
+    )
 
 
 class AudiobookStatusSensor(SensorEntity):
@@ -94,4 +100,46 @@ class AudiobookStatusSensor(SensorEntity):
             "episodes": [
                 {"number": a.index, "title": a.name} for a in self._manager.state.albums
             ],
+        }
+
+
+class TotalAlbumsSensor(SensorEntity):
+    """Displays the total number of synced audiobook albums."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "total_albums"
+    _attr_icon = "mdi:album"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, manager: AudiobookManager) -> None:
+        self._manager = manager
+        self._unsub: Callable[[], None] | None = None
+        self._attr_unique_id = f"{manager.entry_id}_total_albums"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, manager.entry_id)},
+            name=manager.artist_name,
+            manufacturer="One Button Audiobook",
+            model="Music Assistant Audiobook Series",
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to manager state updates."""
+        self._unsub = self._manager.add_listener(self.async_write_ha_state)
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Unsubscribe from manager state updates."""
+        if self._unsub is not None:
+            self._unsub()
+            self._unsub = None
+
+    @property
+    def native_value(self) -> int:
+        """Return total number of synced albums."""
+        return self._manager.total_episodes
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose last sync timestamp."""
+        return {
+            "last_sync": self._manager.state.last_sync,
         }

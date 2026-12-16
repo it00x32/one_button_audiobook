@@ -68,6 +68,9 @@
     "sensor": {
       "status": {
         "name": "Status"
+      },
+      "total_albums": {
+        "name": "Synced albums"
       }
     }
   }
