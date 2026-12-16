@@ -1,0 +1,71 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "One Button Audiobook",
+        "description": "Select your Music Assistant instance and search for an audiobook artist (e.g. Sherlock Holmes Chronicles).",
+        "data": {
+          "ma_config_entry_id": "Music Assistant instance",
+          "artist_search": "Artist name"
+        }
+      },
+      "select_artist": {
+        "title": "Select Artist & Speaker",
+        "description": "Choose the artist, target speaker, optional start volume, and starting episode.",
+        "data": {
+          "artist_uri": "Artist",
+          "speaker_entity_id": "Target speaker",
+          "use_start_volume": "Set start volume before playback",
+          "start_volume": "Start volume (%)",
+          "start_episode": "Start at episode number"
+        }
+      }
+    },
+    "error": {
+      "empty_query": "Please enter an artist name.",
+      "no_artists_found": "No matching artists found in Music Assistant.",
+      "cannot_connect": "Could not query Music Assistant.",
+      "unknown": "Unexpected error occurred."
+    },
+    "abort": {
+      "already_configured": "This artist is already configured.",
+      "music_assistant_not_configured": "Music Assistant must be configured in Home Assistant first."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "One Button Audiobook Options",
+        "description": "Adjust the target speaker or optional start volume. Playback always stops automatically after the album finishes.",
+        "data": {
+          "speaker_entity_id": "Target speaker",
+          "use_start_volume": "Set start volume before playback",
+          "start_volume": "Start volume (%)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "play_next": {
+        "name": "Play next episode"
+      },
+      "replay_current": {
+        "name": "Replay current episode"
+      },
+      "sync_albums": {
+        "name": "Sync albums"
+      }
+    },
+    "number": {
+      "next_episode": {
+        "name": "Next episode"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status"
+      }
+    }
+  }
+}

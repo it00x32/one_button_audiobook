@@ -1,0 +1,48 @@
+# One Button Audiobook
+
+Eine Home-Assistant-Custom-Integration im Stil des *Hörspielhelfers* auf Basis von **Music Assistant**: Wähle einen Hörspiel-Interpreten (z. B. *Sherlock Holmes Chronicles* über Apple Music oder lokale Dateien) und einen Lautsprecher — ein einzelner Knopfdruck (z. B. per Fernbedienung am Bett) startet jeden Abend automatisch die nächste Folge.
+
+## Features
+
+- **Ein-Knopf-Bedienung (`Play next episode`):** Spielt das nächste durchnummerierte Album ab und zählt automatisch weiter.
+- **Stoppt automatisch nach dem Album:** Setzt die Music-Assistant-Warteschlange immer mit `enqueue: replace` und `radio_mode: false` (fest eingebaut, nicht abschaltbar).
+- **Kein Endlos-Loop:** Nach der letzten Folge stoppt die Serie sauber, bis neue Folgen synchronisiert werden oder die nächste Folge manuell geändert wird.
+- **Aktuelle Folge wiederholen (`Replay current episode`):** Perfekt, wenn man am Vorabend eingeschlafen ist — spielt die letzte Folge nochmal ab, ohne weiterzuzählen.
+- **Editierbare nächste Folge (`Next episode`):** Direkt z. B. auf Folge `21` stellen, wenn man Folgen 1–20 bereits kennt.
+- **Optionale Start-Lautstärke:** Setzt den Ziel-Lautsprecher vor dem Start automatisch auf eine gewünschte Lautstärke (z. B. 25 %).
+- **Natürliche Folgen-Sortierung & Sync (`Sync albums`):** Sortiert `Folge 1`, `Folge 2`, …, `Folge 10`, `Folge 131.1`, `Folge 131.2` korrekt numerisch, dedupliziert Bibliothek & Streaming-Provider und behält beim erneuten Sync die aktuelle Position bei.
+- **Mehrere Serien:** Jede Einrichtung erstellt ein eigenes Gerät in Home Assistant.
+
+## Voraussetzungen
+
+- Home Assistant `2024.12.0` oder neuer
+- Eingerichtete **Music Assistant**-Integration (`music_assistant`) mit mindestens einem konfigurierten Musik-Provider (z. B. Apple Music, lokale Dateien, Spotify etc.) und mindestens einem `media_player`-Lautsprecher.
+
+## Installation
+
+### Über HACS (Custom Repository)
+1. In Home Assistant **HACS → Custom repositories** öffnen.
+2. Repository-URL hinzufügen (Kategorie: **Integration**).
+3. **One Button Audiobook** installieren und Home Assistant neu starten.
+
+### Manuell
+Den Ordner `custom_components/one_button_audiobook` nach `/config/custom_components/one_button_audiobook` kopieren und Home Assistant neu starten.
+
+## Einrichtung
+
+1. **Einstellungen → Geräte & Dienste → Integration hinzufügen → One Button Audiobook**
+2. Music-Assistant-Instanz wählen und nach dem gewünschten Interpreten suchen (z. B. `Sherlock Holmes Chronicles`).
+3. Interpreten, Ziel-Lautsprecher, optionale Start-Lautstärke und Start-Folge auswählen.
+
+## Beispiel-Automation (Fernbedienung am Bett)
+
+```yaml
+alias: "Bett-Schalter: Nächste Sherlock-Folge"
+trigger:
+  - platform: state
+    entity_id: event.nachttisch_taster
+action:
+  - action: button.press
+    target:
+      entity_id: button.sherlock_holmes_chronicles_play_next_episode
+```

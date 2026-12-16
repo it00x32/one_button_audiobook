@@ -1,0 +1,9 @@
+[project]
+name = "one-button-audiobook"
+version = "0.1.0"
+description = "Home Assistant custom integration to play the next audiobook album of an artist via Music Assistant with a single button."
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

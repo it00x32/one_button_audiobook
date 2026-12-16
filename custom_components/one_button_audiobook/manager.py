@@ -1,0 +1,257 @@
+"""Core state machine and coordinator for a single One Button Audiobook series."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
+import logging
+from typing import Any
+
+from .sorting import AlbumEntry, deduplicate_and_sort_albums
+from .storage import AudiobookState
+
+_LOGGER = logging.getLogger(__name__)
+
+FetchAlbumsFn = Callable[[], Awaitable[list[dict[str, Any]]]]
+PlayAlbumFn = Callable[[str, bool, int | None], Awaitable[None]]
+SaveStateFn = Callable[[AudiobookState], Awaitable[None]]
+LoadStateFn = Callable[[], Awaitable[AudiobookState]]
+
+
+class AudiobookManager:
+    """Manages numbered audiobook albums, playback progression, and sync."""
+
+    def __init__(
+        self,
+        *,
+        entry_id: str,
+        artist_name: str,
+        speaker_entity_id: str,
+        use_start_volume: bool,
+        start_volume: int | None,
+        initial_start_episode: int,
+        fetch_albums: FetchAlbumsFn,
+        play_album: PlayAlbumFn,
+        load_state: LoadStateFn,
+        save_state: SaveStateFn,
+    ) -> None:
+        self.entry_id = entry_id
+        self.artist_name = artist_name
+        self.speaker_entity_id = speaker_entity_id
+        self.use_start_volume = use_start_volume
+        self.start_volume = start_volume
+        self._initial_start_episode = max(1, int(initial_start_episode))
+        self._fetch_albums = fetch_albums
+        self._play_album = play_album
+        self._load_state = load_state
+        self._save_state = save_state
+
+        self.state = AudiobookState(next_episode=self._initial_start_episode)
+        self._listeners: list[Callable[[], None]] = []
+
+    def add_listener(self, callback: Callable[[], None]) -> Callable[[], None]:
+        """Register a callback invoked whenever state changes."""
+        self._listeners.append(callback)
+
+        def _remove() -> None:
+            if callback in self._listeners:
+                self._listeners.remove(callback)
+
+        return _remove
+
+    def _notify_listeners(self) -> None:
+        for callback in list(self._listeners):
+            callback()
+
+    def update_options(
+        self,
+        *,
+        speaker_entity_id: str,
+        use_start_volume: bool,
+        start_volume: int | None,
+    ) -> None:
+        """Apply updated options from OptionsFlow."""
+        self.speaker_entity_id = speaker_entity_id
+        self.use_start_volume = use_start_volume
+        self.start_volume = start_volume
+        self._notify_listeners()
+
+    @property
+    def total_episodes(self) -> int:
+        """Return total number of synced albums."""
+        return len(self.state.albums)
+
+    def get_album(self, episode_number: int | None) -> AlbumEntry | None:
+        """Return the 1-based AlbumEntry or None if out of bounds."""
+        if episode_number is None:
+            return None
+        if 1 <= episode_number <= len(self.state.albums):
+            return self.state.albums[episode_number - 1]
+        return None
+
+    @property
+    def current_album(self) -> AlbumEntry | None:
+        """Return the currently/last played album."""
+        return self.get_album(self.state.current_episode)
+
+    @property
+    def next_album(self) -> AlbumEntry | None:
+        """Return the album queued for the next button press, or None if finished."""
+        if self.state.end_reached:
+            return None
+        return self.get_album(self.state.next_episode)
+
+    async def async_initialize(self) -> None:
+        """Load persisted state and perform an initial sync if no albums are cached."""
+        loaded = await self._load_state()
+        if loaded.albums:
+            self.state = loaded
+            self._clamp_indices()
+            self._notify_listeners()
+            return
+
+        self.state = AudiobookState(next_episode=self._initial_start_episode)
+        await self.async_sync(apply_initial_start=True)
+
+    def _clamp_indices(self) -> None:
+        total = len(self.state.albums)
+        if total == 0:
+            self.state.current_episode = None
+            self.state.next_episode = 1
+            self.state.end_reached = False
+            return
+
+        if self.state.current_episode is not None and not (
+            1 <= self.state.current_episode <= total
+        ):
+            self.state.current_episode = None
+
+        if self.state.next_episode < 1:
+            self.state.next_episode = 1
+        elif self.state.next_episode > total:
+            self.state.next_episode = total
+
+    async def async_sync(self, *, apply_initial_start: bool = False) -> int:
+        """Fetch albums from Music Assistant, sort/number them, and preserve playback position."""
+        prev_current_album = self.current_album
+        prev_next_album = self.next_album
+        was_end_reached = self.state.end_reached
+        prev_total = len(self.state.albums)
+
+        raw_albums = await self._fetch_albums()
+        new_albums = deduplicate_and_sort_albums(raw_albums)
+        uri_to_index = {album.uri: album.index for album in new_albums}
+
+        self.state.albums = new_albums
+        self.state.last_sync = datetime.now(timezone.utc).isoformat()
+        new_total = len(new_albums)
+
+        if new_total == 0:
+            self.state.current_episode = None
+            self.state.next_episode = 1
+            self.state.end_reached = False
+        elif apply_initial_start:
+            self.state.current_episode = None
+            self.state.next_episode = min(self._initial_start_episode, new_total)
+            self.state.end_reached = False
+        else:
+            # Preserve current_episode by stable URI when possible
+            if prev_current_album and prev_current_album.uri in uri_to_index:
+                self.state.current_episode = uri_to_index[prev_current_album.uri]
+            elif (
+                self.state.current_episode is not None
+                and self.state.current_episode > new_total
+            ):
+                self.state.current_episode = new_total
+
+            # Preserve next_episode or advance into newly added episodes after end_reached
+            if was_end_reached:
+                if (
+                    self.state.current_episode is not None
+                    and self.state.current_episode < new_total
+                ):
+                    self.state.next_episode = self.state.current_episode + 1
+                    self.state.end_reached = False
+                elif new_total > prev_total:
+                    self.state.next_episode = prev_total + 1
+                    self.state.end_reached = False
+                else:
+                    self.state.next_episode = new_total
+                    self.state.end_reached = True
+            elif prev_next_album and prev_next_album.uri in uri_to_index:
+                self.state.next_episode = uri_to_index[prev_next_album.uri]
+                self.state.end_reached = False
+            else:
+                self.state.next_episode = max(
+                    1, min(self.state.next_episode, new_total)
+                )
+                self.state.end_reached = False
+
+        await self._save_state(self.state)
+        self._notify_listeners()
+        return new_total
+
+    async def async_set_next_episode(self, episode_number: int) -> None:
+        """Manually set the next episode number (1-based) and clear end_reached."""
+        total = len(self.state.albums)
+        if total == 0:
+            self.state.next_episode = 1
+            self.state.end_reached = False
+        else:
+            self.state.next_episode = max(1, min(int(episode_number), total))
+            self.state.end_reached = False
+
+        await self._save_state(self.state)
+        self._notify_listeners()
+
+    async def async_play_next(self) -> AlbumEntry | None:
+        """Play the next album and advance the counter; stop without looping at the end."""
+        if not self.state.albums:
+            _LOGGER.warning(
+                "One Button Audiobook (%s): No albums synced yet; run Sync first.",
+                self.artist_name,
+            )
+            return None
+
+        if self.state.end_reached:
+            _LOGGER.info(
+                "One Button Audiobook (%s): End of album list reached (%d/%d). Playback stopped.",
+                self.artist_name,
+                len(self.state.albums),
+                len(self.state.albums),
+            )
+            return None
+
+        album = self.get_album(self.state.next_episode)
+        if album is None:
+            self.state.end_reached = True
+            await self._save_state(self.state)
+            self._notify_listeners()
+            return None
+
+        await self._play_album(album.uri, self.use_start_volume, self.start_volume)
+
+        self.state.current_episode = album.index
+        if album.index >= len(self.state.albums):
+            self.state.next_episode = len(self.state.albums)
+            self.state.end_reached = True
+        else:
+            self.state.next_episode = album.index + 1
+            self.state.end_reached = False
+
+        await self._save_state(self.state)
+        self._notify_listeners()
+        return album
+
+    async def async_replay_current(self) -> AlbumEntry | None:
+        """Replay the current/last played album without advancing next_episode."""
+        album = self.current_album
+        if album is None:
+            _LOGGER.info(
+                "One Button Audiobook (%s): No current episode to replay yet.",
+                self.artist_name,
+            )
+            return None
+
+        await self._play_album(album.uri, self.use_start_volume, self.start_volume)
+        return album

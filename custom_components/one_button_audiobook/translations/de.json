@@ -1,0 +1,71 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "One Button Audiobook",
+        "description": "Wähle deine Music-Assistant-Instanz und suche nach einem Hörspiel-Interpreten (z. B. Sherlock Holmes Chronicles).",
+        "data": {
+          "ma_config_entry_id": "Music-Assistant-Instanz",
+          "artist_search": "Interpret suchen"
+        }
+      },
+      "select_artist": {
+        "title": "Interpret & Lautsprecher wählen",
+        "description": "Wähle den Interpreten, den Ziel-Lautsprecher, optional eine Start-Lautstärke und die Start-Folge.",
+        "data": {
+          "artist_uri": "Interpret",
+          "speaker_entity_id": "Ziel-Lautsprecher",
+          "use_start_volume": "Start-Lautstärke vor dem Abspielen setzen",
+          "start_volume": "Start-Lautstärke (%)",
+          "start_episode": "Starten ab Folge"
+        }
+      }
+    },
+    "error": {
+      "empty_query": "Bitte gib einen Interpreten ein.",
+      "no_artists_found": "Keine passenden Interpreten in Music Assistant gefunden.",
+      "cannot_connect": "Verbindung zu Music Assistant fehlgeschlagen.",
+      "unknown": "Ein unerwarteter Fehler ist aufgetreten."
+    },
+    "abort": {
+      "already_configured": "Dieser Interpret ist bereits eingerichtet.",
+      "music_assistant_not_configured": "Music Assistant muss zuerst in Home Assistant eingerichtet werden."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "One Button Audiobook Optionen",
+        "description": "Ziel-Lautsprecher oder optionale Start-Lautstärke anpassen. Die Wiedergabe stoppt immer automatisch nach dem Album.",
+        "data": {
+          "speaker_entity_id": "Ziel-Lautsprecher",
+          "use_start_volume": "Start-Lautstärke vor dem Abspielen setzen",
+          "start_volume": "Start-Lautstärke (%)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "play_next": {
+        "name": "Nächste Folge abspielen"
+      },
+      "replay_current": {
+        "name": "Aktuelle Folge nochmal"
+      },
+      "sync_albums": {
+        "name": "Alben synchronisieren"
+      }
+    },
+    "number": {
+      "next_episode": {
+        "name": "Nächste Folge"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status"
+      }
+    }
+  }
+}

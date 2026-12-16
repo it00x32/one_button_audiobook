@@ -1,0 +1,12 @@
+{
+  "domain": "one_button_audiobook",
+  "name": "One Button Audiobook",
+  "after_dependencies": ["music_assistant"],
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/tbeer/one_button_audiobook",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/tbeer/one_button_audiobook/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
