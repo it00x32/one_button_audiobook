@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="One Button Audiobook Logo" width="180" />
+</p>
+
 # One Button Audiobook
 
 Eine Home-Assistant-Custom-Integration im Stil des *Hörspielhelfers* auf Basis von **Music Assistant**: Wähle einen Hörspiel-Interpreten (z. B. *Sherlock Holmes Chronicles* über Apple Music oder lokale Dateien) und einen Lautsprecher — ein einzelner Knopfdruck (z. B. per Fernbedienung am Bett) startet jeden Abend automatisch die nächste Folge.
@@ -22,7 +26,7 @@ Eine Home-Assistant-Custom-Integration im Stil des *Hörspielhelfers* auf Basis 
 
 ### Über HACS (Custom Repository)
 1. In Home Assistant **HACS → Custom repositories** öffnen.
-2. Repository-URL hinzufügen (Kategorie: **Integration**).
+2. Repository-URL `https://github.com/it00x32/one_button_audiobook` hinzufügen (Kategorie: **Integration**).
 3. **One Button Audiobook** installieren und Home Assistant neu starten.
 
 ### Manuell
