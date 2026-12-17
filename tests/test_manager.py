@@ -307,3 +307,64 @@ def test_play_album_enforces_replace_no_radio_and_optional_volume() -> None:
         )
 
     asyncio.run(_run())
+
+
+def test_optional_tts_announcement_runs_before_playback_only_when_enabled() -> None:
+    events: list[str] = []
+
+    async def _fetch(_name: str, _item_id: str, _provider: str) -> list[dict[str, Any]]:
+        return [{"name": "Folge 1: Start", "uri": "apple_music://album/1"}]
+
+    async def _play(uri: str, _use_vol: bool, _vol: int | None) -> None:
+        events.append(f"play:{uri}")
+
+    async def _announce(album: Any) -> None:
+        events.append(f"announce:{album.name}")
+
+    async def _stop() -> None:
+        pass
+
+    async def _load() -> Any:
+        return storage_mod.AudiobookState()
+
+    async def _save(_state: Any) -> None:
+        pass
+
+    async def _run() -> None:
+        mgr = manager_mod.AudiobookManager(
+            entry_id="e1",
+            device_name="One Button Audiobook",
+            artist_name="Sherlock",
+            artist_uri="apple_music://artist/1",
+            artist_item_id="1",
+            artist_provider="apple_music",
+            speaker_entity_id="media_player.bedroom",
+            use_start_volume=False,
+            start_volume=25,
+            initial_start_episode=1,
+            fetch_albums=_fetch,
+            play_album=_play,
+            announce_album=_announce,
+            stop_playback=_stop,
+            load_state=_load,
+            save_state=_save,
+        )
+        await mgr.async_initialize()
+
+        # Disabled by default -> no announcement
+        await mgr.async_play_next()
+        assert events == ["play:apple_music://album/1"]
+
+        # Enable live via update_options -> announces before replay
+        events.clear()
+        mgr.update_options(
+            speaker_entity_id="media_player.bedroom",
+            use_start_volume=True,
+            start_volume=30,
+            announce_enabled=True,
+            tts_entity_id="tts.piper",
+        )
+        await mgr.async_replay_current()
+        assert events == ["announce:Folge 1: Start", "play:apple_music://album/1"]
+
+    asyncio.run(_run())

@@ -9,6 +9,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import (
+    CONF_ANNOUNCE_ENABLED,
+    CONF_ANNOUNCE_PRE_CHIME,
+    CONF_ANNOUNCE_TEMPLATE,
     CONF_ARTIST_ITEM_ID,
     CONF_ARTIST_NAME,
     CONF_ARTIST_PROVIDER,
@@ -17,14 +20,25 @@ from .const import (
     CONF_SPEAKER_ENTITY_ID,
     CONF_START_EPISODE,
     CONF_START_VOLUME,
+    CONF_TTS_ENTITY_ID,
     CONF_USE_START_VOLUME,
+    DEFAULT_ANNOUNCE_ENABLED,
+    DEFAULT_ANNOUNCE_PRE_CHIME,
+    DEFAULT_ANNOUNCE_TEMPLATE,
     DEFAULT_NAME,
     DEFAULT_START_EPISODE,
     DEFAULT_START_VOLUME,
+    DEFAULT_TTS_ENTITY_ID,
     DEFAULT_USE_START_VOLUME,
     PLATFORMS,
 )
-from .ma_client import async_fetch_artist_albums, async_play_album, async_stop_playback
+from .ma_client import (
+    async_announce_album,
+    async_fetch_artist_albums,
+    async_play_album,
+    async_stop_playback,
+    format_announcement_message,
+)
 from .manager import AudiobookManager
 from .storage import AudiobookStore
 
@@ -60,6 +74,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: AudiobookConfigEntry) ->
     start_volume: int | None = int(
         _get_option(entry, CONF_START_VOLUME, DEFAULT_START_VOLUME)
     )
+    announce_enabled: bool = bool(
+        _get_option(entry, CONF_ANNOUNCE_ENABLED, DEFAULT_ANNOUNCE_ENABLED)
+    )
+    tts_entity_id: str = str(
+        _get_option(entry, CONF_TTS_ENTITY_ID, DEFAULT_TTS_ENTITY_ID) or ""
+    )
+    announce_template: str = str(
+        _get_option(entry, CONF_ANNOUNCE_TEMPLATE, DEFAULT_ANNOUNCE_TEMPLATE)
+        or DEFAULT_ANNOUNCE_TEMPLATE
+    )
+    announce_pre_chime: bool = bool(
+        _get_option(entry, CONF_ANNOUNCE_PRE_CHIME, DEFAULT_ANNOUNCE_PRE_CHIME)
+    )
 
     store = AudiobookStore(hass, entry.entry_id)
 
@@ -87,6 +114,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: AudiobookConfigEntry) ->
             start_volume=vol,
         )
 
+    async def _announce_album(album: Any) -> None:
+        message = format_announcement_message(
+            manager.announce_template,
+            artist_name=manager.artist_name,
+            album_title=album.name,
+            episode_number=album.index,
+            total_episodes=manager.total_episodes,
+        )
+        announce_vol = (
+            manager.start_volume if manager.use_start_volume else None
+        )
+        await async_announce_album(
+            hass,
+            ma_entry_id,
+            manager.speaker_entity_id,
+            message,
+            manager.tts_entity_id,
+            use_pre_announce=manager.announce_pre_chime,
+            announce_volume=announce_vol,
+        )
+
     async def _stop_playback() -> None:
         await async_stop_playback(hass, manager.speaker_entity_id)
 
@@ -103,9 +151,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: AudiobookConfigEntry) ->
         initial_start_episode=initial_start_episode,
         fetch_albums=_fetch_albums,
         play_album=_play_album,
+        announce_album=_announce_album,
         stop_playback=_stop_playback,
         load_state=store.async_load,
         save_state=store.async_save,
+        announce_enabled=announce_enabled,
+        tts_entity_id=tts_entity_id,
+        announce_template=announce_template,
+        announce_pre_chime=announce_pre_chime,
     )
 
     try:
@@ -135,6 +188,19 @@ async def _async_options_updated(
             _get_option(entry, CONF_USE_START_VOLUME, DEFAULT_USE_START_VOLUME)
         ),
         start_volume=int(_get_option(entry, CONF_START_VOLUME, DEFAULT_START_VOLUME)),
+        announce_enabled=bool(
+            _get_option(entry, CONF_ANNOUNCE_ENABLED, DEFAULT_ANNOUNCE_ENABLED)
+        ),
+        tts_entity_id=str(
+            _get_option(entry, CONF_TTS_ENTITY_ID, DEFAULT_TTS_ENTITY_ID) or ""
+        ),
+        announce_template=str(
+            _get_option(entry, CONF_ANNOUNCE_TEMPLATE, DEFAULT_ANNOUNCE_TEMPLATE)
+            or DEFAULT_ANNOUNCE_TEMPLATE
+        ),
+        announce_pre_chime=bool(
+            _get_option(entry, CONF_ANNOUNCE_PRE_CHIME, DEFAULT_ANNOUNCE_PRE_CHIME)
+        ),
     )
 
     new_artist_uri = str(_get_option(entry, CONF_ARTIST_URI, "") or "")

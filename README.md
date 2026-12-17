@@ -15,6 +15,7 @@ Eine Home-Assistant-Custom-Integration im Stil des *Hörspielhelfers* auf Basis 
 - **Wiedergabe stoppen (`Stop playback`):** Stoppt die Wiedergabe auf dem konfigurierten Lautsprecher, ohne die Folgen-Position zu verändern.
 - **Editierbare nächste Folge (`Next episode`):** Direkt z. B. auf Folge `21` stellen, wenn man Folgen 1–20 bereits kennt.
 - **Optionale Start-Lautstärke:** Setzt den Ziel-Lautsprecher vor dem Start automatisch auf eine gewünschte Lautstärke (z. B. 25 %).
+- **Optionale TTS-Ansage vor dem Start:** Sagt Interpret und Folgentitel vor dem Abspielen per Music Assistant (`music_assistant.play_announcement`) und beliebiger TTS-Entität (z. B. Piper) an — standardmäßig deaktiviert, Text mit `{artist}`, `{title}`, `{episode}`, `{total}` anpassbar.
 - **Natürliche Folgen-Sortierung & Sync (`Sync albums`):** Sortiert `Folge 1`, `Folge 2`, …, `Folge 10`, `Folge 131.1`, `Folge 131.2` korrekt numerisch, dedupliziert Bibliothek & Streaming-Provider und behält beim erneuten Sync die aktuelle Position bei.
 - **Gesamtanzahl als Sensor (`Synced albums` / `Gesyncte Alben`):** Zeigt direkt die Gesamtanzahl der synchronisierten Alben als eigene Sensor-Entity an.
 - **Stabile Buttons & jederzeit wechselbarer Interpret:** Alle Entities gehören zu einem festen Gerät (Standard: `One Button Audiobook`). Der Interpret lässt sich jederzeit über **Konfigurieren** wechseln (lädt Alben neu und startet bei Folge 1), ohne deine Fernbedienungs-Automation anzupassen.

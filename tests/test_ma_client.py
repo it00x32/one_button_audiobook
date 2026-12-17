@@ -274,3 +274,69 @@ def test_fetch_artist_albums_falls_back_to_ha_search_service() -> None:
         hass.services.async_call.assert_awaited_once()
 
     asyncio.run(_run())
+
+
+def test_format_announcement_message_and_fallback() -> None:
+    """Formats valid placeholders and safely falls back on invalid ones."""
+    msg = ma_client.format_announcement_message(
+        "Jetzt läuft {artist}: {title} ({episode}/{total})",
+        artist_name="Sherlock Holmes Chronicles",
+        album_title="Folge 1: Die Moriarty-Lüge",
+        episode_number=1,
+        total_episodes=165,
+    )
+    assert msg == "Jetzt läuft Sherlock Holmes Chronicles: Folge 1: Die Moriarty-Lüge (1/165)"
+
+    fallback = ma_client.format_announcement_message(
+        "Broken {unknown_key}",
+        artist_name="Sherlock Holmes Chronicles",
+        album_title="Folge 1: Die Moriarty-Lüge",
+        episode_number=1,
+        total_episodes=165,
+    )
+    assert fallback == "Sherlock Holmes Chronicles: Folge 1: Die Moriarty-Lüge"
+
+
+def test_async_announce_album_calls_play_announcement_and_handles_errors() -> None:
+    """Calls music_assistant.play_announcement with expected payload and swallows errors."""
+
+    async def _run() -> None:
+        hass = _make_hass(None)
+        with patch.object(ma_client, "_async_wait_for_announcement", AsyncMock()) as wait_mock:
+            await ma_client.async_announce_album(
+                hass,
+                "ma_entry",
+                "media_player.bedroom",
+                "Sherlock: Folge 1",
+                "tts.piper",
+                use_pre_announce=False,
+                announce_volume=25,
+            )
+
+        hass.services.async_call.assert_awaited_once_with(
+            "music_assistant",
+            "play_announcement",
+            {
+                "message": "Sherlock: Folge 1",
+                "tts_entity_id": "tts.piper",
+                "use_pre_announce": False,
+                "announce_volume": 25,
+            },
+            target={"entity_id": "media_player.bedroom"},
+            blocking=True,
+        )
+        wait_mock.assert_awaited_once()
+
+        # Volume 0 is omitted; errors do not raise
+        hass_err = _make_hass(None)
+        hass_err.services.async_call = AsyncMock(side_effect=RuntimeError("tts offline"))
+        await ma_client.async_announce_album(
+            hass_err,
+            "ma_entry",
+            "media_player.bedroom",
+            "Sherlock: Folge 1",
+            "tts.piper",
+            announce_volume=0,
+        )
+
+    asyncio.run(_run())

@@ -25,6 +25,7 @@
     "error": {
       "no_artists_found": "No matching artists found in Music Assistant.",
       "cannot_connect": "Could not query Music Assistant.",
+      "tts_entity_required": "Please select a TTS entity when announcement is enabled.",
       "unknown": "Unexpected error occurred."
     },
     "abort": {
@@ -40,7 +41,15 @@
           "speaker_entity_id": "Target speaker",
           "use_start_volume": "Set start volume before playback",
           "start_volume": "Start volume (%)",
+          "announce_enabled": "Announce album via TTS before playback (optional)",
+          "tts_entity_id": "TTS entity",
+          "announce_template": "Announcement text",
+          "announce_pre_chime": "Play pre-announcement chime",
           "artist_search": "Change artist (search name, optional)"
+        },
+        "data_description": {
+          "announce_template": "Placeholders: {artist}, {title}, {episode}, {total}. Default: {artist}: {title}",
+          "tts_entity_id": "Required only when TTS announcement is enabled."
         }
       },
       "select_artist": {
@@ -55,6 +64,7 @@
     "error": {
       "no_artists_found": "No matching artists found in Music Assistant.",
       "cannot_connect": "Could not query Music Assistant.",
+      "tts_entity_required": "Please select a TTS entity when announcement is enabled.",
       "unknown": "Unexpected error occurred."
     }
   },

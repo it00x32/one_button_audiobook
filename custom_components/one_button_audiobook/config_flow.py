@@ -13,6 +13,9 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_ANNOUNCE_ENABLED,
+    CONF_ANNOUNCE_PRE_CHIME,
+    CONF_ANNOUNCE_TEMPLATE,
     CONF_ARTIST_ITEM_ID,
     CONF_ARTIST_NAME,
     CONF_ARTIST_PROVIDER,
@@ -22,10 +25,15 @@ from .const import (
     CONF_SPEAKER_ENTITY_ID,
     CONF_START_EPISODE,
     CONF_START_VOLUME,
+    CONF_TTS_ENTITY_ID,
     CONF_USE_START_VOLUME,
+    DEFAULT_ANNOUNCE_ENABLED,
+    DEFAULT_ANNOUNCE_PRE_CHIME,
+    DEFAULT_ANNOUNCE_TEMPLATE,
     DEFAULT_NAME,
     DEFAULT_START_EPISODE,
     DEFAULT_START_VOLUME,
+    DEFAULT_TTS_ENTITY_ID,
     DEFAULT_USE_START_VOLUME,
     DOMAIN,
 )
@@ -225,10 +233,29 @@ class OneButtonAudiobookOptionsFlow(config_entries.OptionsFlow):
 
         if user_input is not None:
             query = str(user_input.get(CONF_SEARCH_QUERY, "") or "").strip()
+            announce_enabled = bool(
+                user_input.get(CONF_ANNOUNCE_ENABLED, DEFAULT_ANNOUNCE_ENABLED)
+            )
+            tts_entity_id = str(user_input.get(CONF_TTS_ENTITY_ID, "") or "").strip()
+            announce_template = (
+                str(
+                    user_input.get(CONF_ANNOUNCE_TEMPLATE, DEFAULT_ANNOUNCE_TEMPLATE)
+                    or DEFAULT_ANNOUNCE_TEMPLATE
+                ).strip()
+                or DEFAULT_ANNOUNCE_TEMPLATE
+            )
+            announce_pre_chime = bool(
+                user_input.get(CONF_ANNOUNCE_PRE_CHIME, DEFAULT_ANNOUNCE_PRE_CHIME)
+            )
+
             base_options: dict[str, Any] = {
                 CONF_SPEAKER_ENTITY_ID: user_input[CONF_SPEAKER_ENTITY_ID],
                 CONF_USE_START_VOLUME: user_input[CONF_USE_START_VOLUME],
                 CONF_START_VOLUME: int(user_input[CONF_START_VOLUME]),
+                CONF_ANNOUNCE_ENABLED: announce_enabled,
+                CONF_TTS_ENTITY_ID: tts_entity_id,
+                CONF_ANNOUNCE_TEMPLATE: announce_template,
+                CONF_ANNOUNCE_PRE_CHIME: announce_pre_chime,
                 CONF_ARTIST_NAME: current_artist_name,
                 CONF_ARTIST_URI: str(self._current(CONF_ARTIST_URI, "") or ""),
                 CONF_ARTIST_ITEM_ID: str(self._current(CONF_ARTIST_ITEM_ID, "") or ""),
@@ -238,26 +265,45 @@ class OneButtonAudiobookOptionsFlow(config_entries.OptionsFlow):
                 ),
             }
 
-            if not query:
+            if announce_enabled and not tts_entity_id:
+                errors[CONF_TTS_ENTITY_ID] = "tts_entity_required"
+            elif not query:
                 return self.async_create_entry(title="", data=base_options)
-
-            ma_entry_id = self._entry.data[CONF_MA_CONFIG_ENTRY_ID]
-            try:
-                artists = await async_search_artists(self.hass, ma_entry_id, query)
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.exception("Failed searching Music Assistant artists: %s", err)
-                errors["base"] = "cannot_connect"
             else:
-                if not artists:
-                    errors[CONF_SEARCH_QUERY] = "no_artists_found"
+                ma_entry_id = self._entry.data[CONF_MA_CONFIG_ENTRY_ID]
+                try:
+                    artists = await async_search_artists(self.hass, ma_entry_id, query)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.exception("Failed searching Music Assistant artists: %s", err)
+                    errors["base"] = "cannot_connect"
                 else:
-                    self._pending_options = base_options
-                    self._candidates = {artist.uri: artist for artist in artists}
-                    return await self.async_step_select_artist()
+                    if not artists:
+                        errors[CONF_SEARCH_QUERY] = "no_artists_found"
+                    else:
+                        self._pending_options = base_options
+                        self._candidates = {artist.uri: artist for artist in artists}
+                        return await self.async_step_select_artist()
 
         current_speaker = self._current(CONF_SPEAKER_ENTITY_ID, "")
         current_use_vol = self._current(CONF_USE_START_VOLUME, DEFAULT_USE_START_VOLUME)
         current_vol = self._current(CONF_START_VOLUME, DEFAULT_START_VOLUME)
+        current_announce_enabled = bool(
+            self._current(CONF_ANNOUNCE_ENABLED, DEFAULT_ANNOUNCE_ENABLED)
+        )
+        current_tts = str(self._current(CONF_TTS_ENTITY_ID, DEFAULT_TTS_ENTITY_ID) or "")
+        current_template = str(
+            self._current(CONF_ANNOUNCE_TEMPLATE, DEFAULT_ANNOUNCE_TEMPLATE)
+            or DEFAULT_ANNOUNCE_TEMPLATE
+        )
+        current_pre_chime = bool(
+            self._current(CONF_ANNOUNCE_PRE_CHIME, DEFAULT_ANNOUNCE_PRE_CHIME)
+        )
+
+        tts_key = (
+            vol.Optional(CONF_TTS_ENTITY_ID, description={"suggested_value": current_tts})
+            if current_tts
+            else vol.Optional(CONF_TTS_ENTITY_ID)
+        )
 
         schema = vol.Schema(
             {
@@ -283,6 +329,20 @@ class OneButtonAudiobookOptionsFlow(config_entries.OptionsFlow):
                         mode=selector.NumberSelectorMode.SLIDER,
                     )
                 ),
+                vol.Optional(
+                    CONF_ANNOUNCE_ENABLED, default=current_announce_enabled
+                ): selector.BooleanSelector(),
+                tts_key: selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="tts")
+                ),
+                vol.Optional(
+                    CONF_ANNOUNCE_TEMPLATE, default=current_template
+                ): selector.TextSelector(
+                    selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT)
+                ),
+                vol.Optional(
+                    CONF_ANNOUNCE_PRE_CHIME, default=current_pre_chime
+                ): selector.BooleanSelector(),
                 vol.Optional(CONF_SEARCH_QUERY, default=""): selector.TextSelector(
                     selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT)
                 ),
@@ -295,6 +355,10 @@ class OneButtonAudiobookOptionsFlow(config_entries.OptionsFlow):
             errors=errors,
             description_placeholders={
                 "current_artist": current_artist_name or "—",
+                "artist": "{artist}",
+                "title": "{title}",
+                "episode": "{episode}",
+                "total": "{total}",
             },
         )
 

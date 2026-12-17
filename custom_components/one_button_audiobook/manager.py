@@ -14,6 +14,7 @@ _LOGGER = logging.getLogger(__name__)
 
 FetchAlbumsFn = Callable[[str, str, str], Awaitable[list[dict[str, Any]]]]
 PlayAlbumFn = Callable[[str, bool, int | None], Awaitable[None]]
+AnnounceAlbumFn = Callable[[AlbumEntry], Awaitable[None]]
 StopPlaybackFn = Callable[[], Awaitable[None]]
 SaveStateFn = Callable[[AudiobookState], Awaitable[None]]
 LoadStateFn = Callable[[], Awaitable[AudiobookState]]
@@ -40,6 +41,11 @@ class AudiobookManager:
         stop_playback: StopPlaybackFn,
         load_state: LoadStateFn,
         save_state: SaveStateFn,
+        announce_album: AnnounceAlbumFn | None = None,
+        announce_enabled: bool = False,
+        tts_entity_id: str = "",
+        announce_template: str = "{artist}: {title}",
+        announce_pre_chime: bool = False,
     ) -> None:
         self.entry_id = entry_id
         self.device_name = device_name
@@ -50,9 +56,14 @@ class AudiobookManager:
         self.speaker_entity_id = speaker_entity_id
         self.use_start_volume = use_start_volume
         self.start_volume = start_volume
+        self.announce_enabled = announce_enabled
+        self.tts_entity_id = tts_entity_id
+        self.announce_template = announce_template
+        self.announce_pre_chime = announce_pre_chime
         self._initial_start_episode = max(1, int(initial_start_episode))
         self._fetch_albums = fetch_albums
         self._play_album = play_album
+        self._announce_album = announce_album
         self._stop_playback = stop_playback
         self._load_state = load_state
         self._save_state = save_state
@@ -85,11 +96,23 @@ class AudiobookManager:
         speaker_entity_id: str,
         use_start_volume: bool,
         start_volume: int | None,
+        announce_enabled: bool | None = None,
+        tts_entity_id: str | None = None,
+        announce_template: str | None = None,
+        announce_pre_chime: bool | None = None,
     ) -> None:
-        """Apply updated speaker/volume options without changing the artist."""
+        """Apply updated speaker/volume/TTS options without changing the artist."""
         self.speaker_entity_id = speaker_entity_id
         self.use_start_volume = use_start_volume
         self.start_volume = start_volume
+        if announce_enabled is not None:
+            self.announce_enabled = announce_enabled
+        if tts_entity_id is not None:
+            self.tts_entity_id = tts_entity_id
+        if announce_template is not None:
+            self.announce_template = announce_template
+        if announce_pre_chime is not None:
+            self.announce_pre_chime = announce_pre_chime
         self._notify_listeners()
 
     async def async_switch_artist(
@@ -292,6 +315,9 @@ class AudiobookManager:
             self._notify_listeners()
             return None
 
+        if self.announce_enabled and self.tts_entity_id and self._announce_album is not None:
+            await self._announce_album(album)
+
         await self._play_album(album.uri, self.use_start_volume, self.start_volume)
 
         self.state.current_episode = album.index
@@ -315,6 +341,9 @@ class AudiobookManager:
                 self.device_name,
             )
             return None
+
+        if self.announce_enabled and self.tts_entity_id and self._announce_album is not None:
+            await self._announce_album(album)
 
         await self._play_album(album.uri, self.use_start_volume, self.start_volume)
         return album

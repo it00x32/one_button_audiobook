@@ -25,6 +25,7 @@
     "error": {
       "no_artists_found": "Keine passenden Interpreten in Music Assistant gefunden.",
       "cannot_connect": "Verbindung zu Music Assistant fehlgeschlagen.",
+      "tts_entity_required": "Bitte wähle eine TTS-Entität aus, wenn die Ansage aktiviert ist.",
       "unknown": "Ein unerwarteter Fehler ist aufgetreten."
     },
     "abort": {
@@ -40,7 +41,15 @@
           "speaker_entity_id": "Ziel-Lautsprecher",
           "use_start_volume": "Start-Lautstärke vor dem Abspielen setzen",
           "start_volume": "Start-Lautstärke (%)",
+          "announce_enabled": "Album vor dem Abspielen per TTS ansagen (optional)",
+          "tts_entity_id": "TTS-Entität",
+          "announce_template": "Ansagetext",
+          "announce_pre_chime": "Signalton vor der Ansage abspielen",
           "artist_search": "Interpret wechseln (Suche, optional)"
+        },
+        "data_description": {
+          "announce_template": "Platzhalter: {artist}, {title}, {episode}, {total}. Standard: {artist}: {title}",
+          "tts_entity_id": "Nur erforderlich, wenn die TTS-Ansage aktiviert ist."
         }
       },
       "select_artist": {
@@ -55,6 +64,7 @@
     "error": {
       "no_artists_found": "Keine passenden Interpreten in Music Assistant gefunden.",
       "cannot_connect": "Verbindung zu Music Assistant fehlgeschlagen.",
+      "tts_entity_required": "Bitte wähle eine TTS-Entität aus, wenn die Ansage aktiviert ist.",
       "unknown": "Ein unerwarteter Fehler ist aufgetreten."
     }
   },

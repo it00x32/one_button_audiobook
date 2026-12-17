@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import json
 import logging
+import time
 from typing import Any
 from urllib.parse import urlencode
 
@@ -543,6 +545,174 @@ async def async_fetch_artist_albums(
         ):
             filtered.append(_serialize_album_object(album))
     return filtered
+
+
+def format_announcement_message(
+    template: str,
+    *,
+    artist_name: str,
+    album_title: str,
+    episode_number: int,
+    total_episodes: int,
+) -> str:
+    """Format a TTS announcement message, falling back safely on invalid placeholders."""
+    clean_template = (template or "").strip() or "{artist}: {title}"
+    context = {
+        "artist": artist_name,
+        "title": album_title,
+        "episode": episode_number,
+        "total": total_episodes,
+    }
+    try:
+        rendered = clean_template.format(**context).strip()
+        if rendered:
+            return rendered
+    except (KeyError, ValueError, IndexError) as err:
+        _LOGGER.warning(
+            "Invalid TTS announcement template '%s' (%s); using default.",
+            clean_template,
+            err,
+        )
+    return f"{artist_name}: {album_title}".strip(": ")
+
+
+def _find_mass_player(hass: Any, mass: Any, speaker_entity_id: str) -> Any | None:
+    """Best-effort lookup of the Music Assistant player object for a HA media_player entity."""
+    players = getattr(mass, "players", None)
+    if players is None:
+        return None
+    try:
+        from homeassistant.helpers import entity_registry as er
+
+        registry = er.async_get(hass)
+        entity_entry = registry.async_get(speaker_entity_id)
+        unique_id = getattr(entity_entry, "unique_id", None) if entity_entry else None
+    except Exception:  # noqa: BLE001
+        unique_id = None
+
+    if unique_id:
+        get_fn = getattr(players, "get", None)
+        if callable(get_fn):
+            direct = get_fn(unique_id)
+            if direct is not None:
+                return direct
+        items = players.values() if isinstance(players, dict) else players
+        for player in items:
+            pid = str(getattr(player, "player_id", "") or "")
+            if pid and (pid == unique_id or unique_id.endswith(f"_{pid}")):
+                return player
+
+    return None
+
+
+async def _async_wait_for_announcement(
+    hass: Any,
+    ma_config_entry_id: str,
+    speaker_entity_id: str,
+    message: str,
+    call_elapsed: float,
+    *,
+    poll_interval: float = 0.25,
+    start_timeout: float = 2.5,
+    finish_timeout: float = 20.0,
+) -> None:
+    """Wait until a Music Assistant announcement finishes so play_media doesn't cut it off."""
+    mass = _get_mass_client(hass, ma_config_entry_id)
+    player = _find_mass_player(hass, mass, speaker_entity_id) if mass is not None else None
+    states = getattr(hass, "states", None)
+
+    def _is_announcing() -> bool | None:
+        if player is not None and hasattr(player, "announcement_in_progress"):
+            return bool(player.announcement_in_progress)
+        return None
+
+    def _is_playing() -> bool:
+        if states is None:
+            return False
+        st = states.get(speaker_entity_id)
+        return bool(st is not None and getattr(st, "state", None) == "playing")
+
+    was_playing_before = _is_playing()
+    saw_active = False
+
+    # Phase 1: wait briefly for announcement_in_progress (or playing state) to activate
+    deadline = time.monotonic() + start_timeout
+    while time.monotonic() < deadline:
+        announcing = _is_announcing()
+        if announcing is True:
+            saw_active = True
+            break
+        if announcing is None and not was_playing_before and _is_playing():
+            saw_active = True
+            break
+        await asyncio.sleep(poll_interval)
+
+    # Phase 2: wait until it finishes
+    if saw_active:
+        end_deadline = time.monotonic() + finish_timeout
+        while time.monotonic() < end_deadline:
+            announcing = _is_announcing()
+            if announcing is False:
+                return
+            if announcing is None and not _is_playing():
+                return
+            await asyncio.sleep(poll_interval)
+        return
+
+    # Phase 3: if play_announcement returned quickly without observable state, wait a short estimate
+    if call_elapsed < 1.5:
+        estimated = max(1.5, min(10.0, len(message) * 0.08))
+        await asyncio.sleep(estimated)
+
+
+async def async_announce_album(
+    hass: Any,
+    ma_config_entry_id: str,
+    speaker_entity_id: str,
+    message: str,
+    tts_entity_id: str,
+    *,
+    use_pre_announce: bool = False,
+    announce_volume: int | None = None,
+) -> None:
+    """Play a TTS announcement on the target Music Assistant speaker before starting an album."""
+    if not message.strip() or not tts_entity_id.strip():
+        return
+
+    service_data: dict[str, Any] = {
+        "message": message.strip(),
+        "tts_entity_id": tts_entity_id.strip(),
+        "use_pre_announce": bool(use_pre_announce),
+    }
+    if announce_volume is not None and int(announce_volume) > 0:
+        service_data["announce_volume"] = max(1, min(100, int(announce_volume)))
+
+    started = time.monotonic()
+    try:
+        await hass.services.async_call(
+            "music_assistant",
+            "play_announcement",
+            service_data,
+            target={"entity_id": speaker_entity_id},
+            blocking=True,
+        )
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning(
+            "TTS announcement failed on %s via %s (%s); continuing with album playback.",
+            speaker_entity_id,
+            tts_entity_id,
+            err,
+        )
+        return
+
+    elapsed = time.monotonic() - started
+    await _async_wait_for_announcement(
+        hass,
+        ma_config_entry_id,
+        speaker_entity_id,
+        message,
+        elapsed,
+    )
 
 
 async def async_play_album(
